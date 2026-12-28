@@ -472,16 +472,46 @@ int mobile_fbdev_pid1_run(void (*render_cb)(void),
                     break;
                 sleep(1);
             }
-            // Mount fresh virtual filesystems for the new root so the RAM usb-diag
-            // child keeps working uninterrupted on /dev, /proc, /sys, /config.
-            if (mount("devtmpfs", "/mnt/super/dev", "devtmpfs", MS_NOSUID, NULL) == 0 &&
-                mount("proc", "/mnt/super/proc", "proc", MS_NOSUID | MS_NODEV, NULL) == 0 &&
-                mount("sysfs", "/mnt/super/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_RDONLY, NULL) == 0) {
-                (void)mount("tmpfs", "/mnt/super/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=16m");
-                (void)mount("tmpfs", "/mnt/super/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777,size=64m");
-                (void)mkdir("/mnt/super/dev/pts", 0755);
-                (void)mount("devpts", "/mnt/super/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "gid=5,mode=0620");
-                if (chroot("/mnt/super") == 0 && chdir("/") == 0) {
+            // Prefer a 1 GiB RAM overlayfs on top of read-only, SHA-256-verified SUPER
+            // so apt/userspace writes work cleanly while sda25 stays immutable.
+            // Fall back to direct read-only /mnt/super if overlayfs is unavailable.
+            const char *newroot = "/mnt/super";
+            if (mkdir("/mnt/rw", 0755) == 0 || errno == EEXIST) {
+                if (mount("tmpfs", "/mnt/rw", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=1024m") == 0) {
+                    (void)mkdir("/mnt/rw/upper", 0755);
+                    (void)mkdir("/mnt/rw/work", 0755);
+                    (void)mkdir("/mnt/overlay", 0755);
+                    if (mount("overlay", "/mnt/overlay", "overlay", 0,
+                              "lowerdir=/mnt/super,upperdir=/mnt/rw/upper,workdir=/mnt/rw/work") == 0) {
+                        newroot = "/mnt/overlay";
+                        // Ensure /usr/sbin and /sbin are on PATH in dropbear bash shells.
+                        (void)mkdir("/mnt/overlay/root", 0700);
+                        int rc_fd = open("/mnt/overlay/root/.bashrc",
+                                         O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+                        if (rc_fd >= 0) {
+                            dprintf(rc_fd, "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n");
+                            close(rc_fd);
+                        }
+                        log_status("SUPER_OVERLAY rw-tmpfs(1024m)");
+                    }
+                }
+            }
+            char mp[64];
+            snprintf(mp, sizeof mp, "%s/dev", newroot);
+            int d_ok = mount("devtmpfs", mp, "devtmpfs", MS_NOSUID, NULL) == 0;
+            snprintf(mp, sizeof mp, "%s/proc", newroot);
+            int p_ok = mount("proc", mp, "proc", MS_NOSUID | MS_NODEV, NULL) == 0;
+            snprintf(mp, sizeof mp, "%s/sys", newroot);
+            int s_ok = mount("sysfs", mp, "sysfs", MS_NOSUID | MS_NODEV | MS_RDONLY, NULL) == 0;
+            if (d_ok && p_ok && s_ok) {
+                snprintf(mp, sizeof mp, "%s/run", newroot);
+                (void)mount("tmpfs", mp, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=16m");
+                snprintf(mp, sizeof mp, "%s/tmp", newroot);
+                (void)mount("tmpfs", mp, "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777,size=64m");
+                snprintf(mp, sizeof mp, "%s/dev/pts", newroot);
+                (void)mkdir(mp, 0755);
+                (void)mount("devpts", mp, "devpts", MS_NOSUID | MS_NOEXEC, "gid=5,mode=0620");
+                if (chroot(newroot) == 0 && chdir("/") == 0) {
                     char *args[] = { "/usr/sbin/mobile-fbdev", "Ubuntu 22.04.5 LTS (SUPER)", NULL };
                     execv(args[0], args);
                 }

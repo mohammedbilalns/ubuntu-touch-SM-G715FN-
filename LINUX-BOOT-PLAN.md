@@ -425,5 +425,14 @@ Trials 20–23 authorizations are spent.
 - **Verified native Wi-Fi (`wlan0`) firmware bring-up (no `EFS` mounted):**
   - `ip link set wlan0 up` booted `mx140.bin`, loaded `mx140_wlan.hcf` (flat fallback) and `slsi_reg_database.bin` (`Regulatory Version: 1.8`, `252` countries), received `SM_MSG_START_CFM` (`service_id=1`), and reported `HW Version: 0xA480`, `Platform: 0x004E`, `BANDS SUPPORTED -> 2.4:'Y' 5:'Y'`, `HT/VHT SUPPORTED -> HT:'Y' VHT:'Y'`, and `slsi_net_open: ifnum:1 r:0` (randomized MAC; `EFS` untouched).
   - **Verified live Wi-Fi internet access:** `iw dev wlan0 scan` scanned 2.4 GHz APs natively (`-33.00 dBm`). Running `/usr/local/sbin/wifi-up /tmp/wpa_supplicant.conf` (`wpa_supplicant` + busybox `udhcpc`) associated, obtained a DHCP IPv4 lease and default route, and `ping -c 3 1.1.1.1` succeeded with **0% packet loss (`3/3`, RTT `20.670 / 20.814 / 21.058 ms`)**. *(Minor UX note: `bash` over `dropbear` did not include `/usr/sbin` in `PATH` by default; run `export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` before `iw`, or add it to `/root/.bashrc` in the next `SUPER` image.)*
+  - **Verified live DNS & hardware subsystem inventory (read-only over SSH):**
+    - DNS + Ubuntu archive: `ping -c 2 archive.ubuntu.com` succeeded (`2/2`, `0%` loss, `208.405 / 214.836 / 221.268 ms`).
+    - Memory & filesystems: `3,551 MiB` total / `3,199 MiB` free (`292 MiB` used); `tmpfs`, `devtmpfs`, and `overlay` all registered in `/proc/filesystems`.
+    - Power / display / vibration: `battery: Charging 95% 4325 mV`, `usb: 1`, `ac: 0`; `/sys/class/backlight/panel`, `/sys/class/leds/vibrator`.
+    - Audio (ALSA): card `0 [Exynos9610Audio]` with `controlC0`, `pcmC0D0p`–`pcmC0D7p`, `pcmC0D8c`–`pcmC0D12c`, `comprC0D5`, `hwC0D3`, `hwC0D9`.
+    - GPU: `/dev/mali0` (`0666`, `CONFIG_MALI_BIFROST_R38P1=y`) and `/dev/ion` (no `/dev/dri*`).
+    - Bluetooth: `/dev/scsc_h4_0`, `/dev/scsc_ant_0`, `/dev/ttySAC0` (`CONFIG_SCSC_BT=y`, `CONFIG_SCSC_BT_BLUEZ` disabled).
+    - Input: `event0` (`meta_event`), `event1` (`grip_sensor`), `event2` (`grip_notifier`), `event3` (`Exynos9610-Audio Headset Jack`), `event4` (`gpio_keys`), `event5` (`sec_touchscreen`).
+    - Modem: `/dev/radio0`, `/dev/umts_{boot0,cass,csd,dm0,ipc0,ipc1,ramdump0,rfs0,router}`, plus `umts_dm0` and `rmnet0`–`rmnet7` (all `DOWN`, untouched).
 
 Trial 24 authorization is spent.

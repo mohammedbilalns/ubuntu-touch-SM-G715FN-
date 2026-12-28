@@ -96,8 +96,12 @@ EOF
     install -m755 linux/linux-init "$tree/usr/sbin/linux-init"
     install -m755 "$work/mobile-fbdev" "$tree/usr/sbin/mobile-fbdev"
     install -m755 "$work/usb-diag" "$tree/usr/sbin/usb-diag"
-    mkdir -p "$tree/usr/local/sbin" "$tree/root/.ssh" "$tree/etc/dropbear" "$tree/mnt/super" "$tree/dev/pts"
+    mkdir -p "$tree/usr/local/sbin" "$tree/root/.ssh" "$tree/etc/dropbear" "$tree/etc/profile.d" "$tree/mnt/super" "$tree/dev/pts"
     chmod 700 "$tree/root" "$tree/root/.ssh"
+    printf 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n' > "$tree/etc/profile.d/xcover-path.sh"
+    chmod 644 "$tree/etc/profile.d/xcover-path.sh"
+    printf 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n' > "$tree/root/.bashrc"
+    chmod 644 "$tree/root/.bashrc"
     if [[ -f "$ssh_pub" ]]; then
         install -m600 "$ssh_pub" "$tree/root/.ssh/authorized_keys"
     fi
