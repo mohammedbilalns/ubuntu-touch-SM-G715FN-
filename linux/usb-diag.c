@@ -9,11 +9,14 @@
 #include <linux/reboot.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 static void sanitize_line(char *buf, size_t len)
@@ -205,6 +208,53 @@ static void emit_net_interfaces(int out)
     closedir(dir);
 }
 
+static void emit_ufs_parts(int out)
+{
+    // Read-only sysfs metadata only. Never open /dev/sd* or any block device.
+    DIR *dir = opendir("/sys/class/block");
+    if (!dir) {
+        dprintf(out, "UFS_PART=unavailable\n");
+        return;
+    }
+    int found = 0;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (strncmp(ent->d_name, "sd", 2) != 0)
+            continue;
+        char uevent_path[320], size_path[320], uevent[512], size_buf[64];
+        if (snprintf(uevent_path, sizeof uevent_path, "/sys/class/block/%s/uevent", ent->d_name) >= (int)sizeof uevent_path ||
+            snprintf(size_path, sizeof size_path, "/sys/class/block/%s/size", ent->d_name) >= (int)sizeof size_path)
+            continue;
+        if (access(uevent_path, R_OK) != 0)
+            continue;
+        int n = read_text_file(uevent_path, uevent, sizeof uevent);
+        if (n <= 0)
+            continue;
+        const char *partname = NULL;
+        char *save = NULL;
+        for (char *line = strtok_r(uevent, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+            if (strncmp(line, "PARTNAME=", 9) == 0) {
+                partname = line + 9;
+                break;
+            }
+        }
+        if (!partname)
+            continue;
+        if (strcasecmp(partname, "cache") != 0 && strcasecmp(partname, "super") != 0 &&
+            strcasecmp(partname, "userdata") != 0 && strcasecmp(partname, "boot") != 0 &&
+            strcasecmp(partname, "recovery") != 0 && strcasecmp(partname, "metadata") != 0)
+            continue;
+        unsigned long long sectors = 0;
+        if (read_text_file(size_path, size_buf, sizeof size_buf) > 0)
+            sectors = strtoull(size_buf, NULL, 10);
+        dprintf(out, "UFS_PART=%s:%s:%llu\n", ent->d_name, partname, sectors * 512ULL);
+        ++found;
+    }
+    closedir(dir);
+    if (!found)
+        dprintf(out, "UFS_PART=none\n");
+}
+
 static void emit_multiline_bounded(int out, const char *key, const char *path, int max_lines)
 {
     char buf[4096];
@@ -243,6 +293,7 @@ int usb_diag_write_report(int fd)
     emit_input_names(fd);
     emit_power_supplies(fd);
     emit_net_interfaces(fd);
+    emit_ufs_parts(fd);
     emit_multiline_bounded(fd, "MOUNT", "/proc/self/mounts", 16);
     emit_multiline_bounded(fd, "BOOTLOG", "/boot.log", 24);
     dprintf(fd, "END_DIAG\n");
@@ -277,6 +328,27 @@ static void handle_reboot_download(int fd)
     dprintf(fd, "ERR reboot-download failed (%d)\n", errno);
 }
 
+static void handle_set_time(int fd, const char *arg)
+{
+    if (!is_xcoverpro_handset()) {
+        dprintf(fd, "ERR set-time refused (not SM-G715FN)\n");
+        return;
+    }
+    char *end = NULL;
+    errno = 0;
+    long long epoch = strtoll(arg, &end, 10);
+    if (errno != 0 || !end || *end != '\0' || epoch < 1700000000LL || epoch > 2500000000LL) {
+        dprintf(fd, "ERR set-time invalid epoch\n");
+        return;
+    }
+    struct timespec ts = { .tv_sec = (time_t)epoch, .tv_nsec = 0 };
+    if (clock_settime(CLOCK_REALTIME, &ts) != 0) {
+        dprintf(fd, "ERR set-time failed (%d)\n", errno);
+        return;
+    }
+    dprintf(fd, "OK time-set %lld\n", epoch);
+}
+
 int usb_diag_serve_fd(int fd)
 {
     struct termios tty;
@@ -304,8 +376,10 @@ int usb_diag_serve_fd(int fd)
                 usb_diag_write_report(fd);
             else if (strcmp(line, "reboot-download") == 0)
                 handle_reboot_download(fd);
+            else if (strncmp(line, "set-time ", 9) == 0)
+                handle_set_time(fd, line + 9);
             else
-                dprintf(fd, "ERR unknown command (send: diag | reboot-download)\n");
+                dprintf(fd, "ERR unknown command (send: diag | set-time <epoch> | reboot-download)\n");
             pos = 0;
         } else if (pos + 1 < sizeof line) {
             line[pos++] = (char)ch;

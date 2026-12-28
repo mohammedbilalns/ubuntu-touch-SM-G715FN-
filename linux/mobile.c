@@ -5,6 +5,7 @@
 #include <sys/sysinfo.h>
 #include <sys/utsname.h>
 #include <time.h>
+#include <unistd.h>
 #include "mobile-draw.h"
 
 enum screen { HOME, NOTES, EDIT, DELETE_NOTE, SETTINGS, SYSTEM };
@@ -43,6 +44,37 @@ static void button(int x, int y, int w, const char *s, color c, int action)
     target(x, y, w, 68, action, 0);
 }
 
+#ifdef MOBILE_FBDEV
+static int read_sysfs_str(const char *path, char *out, size_t cap)
+{
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return 0;
+    size_t n = fread(out, 1, cap - 1, f);
+    fclose(f);
+    while (n > 0 && (out[n - 1] == '\n' || out[n - 1] == '\r' || out[n - 1] == ' '))
+        --n;
+    out[n] = '\0';
+    return n > 0;
+}
+
+static void battery_summary(char *buf, size_t cap, int verbose)
+{
+    char pct[16], status[32];
+    int has_pct = read_sysfs_str("/sys/class/power_supply/battery/capacity", pct, sizeof pct);
+    int has_st = read_sysfs_str("/sys/class/power_supply/battery/status", status, sizeof status);
+    if (!has_pct) {
+        snprintf(buf, cap, "%s", verbose ? "Unavailable" : "Ubuntu");
+        return;
+    }
+    int charging = has_st && strcmp(status, "Charging") == 0;
+    if (verbose)
+        snprintf(buf, cap, "%s%% (%s)", pct, has_st ? status : "Unknown");
+    else
+        snprintf(buf, cap, "%s%%%s", pct, charging ? "+" : "");
+}
+#endif
+
 static void clock_label(void)
 {
     time_t now = time(NULL);
@@ -58,13 +90,16 @@ static void clock_label(void)
 #ifdef MOBILE_FBDEV
         /* Clear the SM-G715FN top-left punch-hole camera cutout. */
         int status_x = 68;
+        char status_right[32];
+        battery_summary(status_right, sizeof status_right, 0);
 #else
         int status_x = MARGIN;
+        const char *status_right = "Ubuntu";
 #endif
         text(status_x, 39, LABEL, ink, hour);
         text(status_x + measure(LABEL, hour) + 12, 39, SMALL, dim,
              twelve ? (t->tm_hour < 12 ? "AM UTC" : "PM UTC") : "UTC");
-        right(W-MARGIN, 39, SMALL, dim, "Ubuntu");
+        right(W-MARGIN, 39, SMALL, dim, status_right);
     }
 }
 
@@ -288,6 +323,18 @@ static void system_info(void)
         text(MARGIN, y+42, BOLD, ink, values[i]);
         rect(MARGIN, y+74, W-2*MARGIN, 1, 0, line);
     }
+#ifdef MOBILE_FBDEV
+    char batt[64], hw[64];
+    battery_summary(batt, sizeof batt, 1);
+    int has_ufs = access("/sys/devices/platform/13520000.ufs", F_OK) == 0;
+    int has_wlan = access("/sys/class/net/wlan0", F_OK) == 0;
+    snprintf(hw, sizeof hw, "UFS: %s  |  wlan0: %s",
+             has_ufs ? "ok" : "absent", has_wlan ? "present" : "absent");
+    text(MARGIN, 881, SMALL, dim, "Battery");
+    text(MARGIN, 923, BOLD, ink, batt);
+    rect(MARGIN, 955, W-2*MARGIN, 1, 0, line);
+    text(MARGIN, 995, SMALL, dim, hw);
+#endif
     text(MARGIN, 1054, BODY, mint, RUNTIME_COPY);
 }
 

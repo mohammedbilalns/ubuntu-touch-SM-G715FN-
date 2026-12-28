@@ -312,4 +312,16 @@ Trial 7 authorizations are spent.
 - **Confirmed `decon_dsi` pixel-format quirk:** Live `diag` reported `FB0=1080x2340 virt=1080x4680 bpp=32 line=4320 smem=20217600 rgb=16/8,8/8,0/8`, proving the driver advertises `XRGB` while physically scanning out `ABGR`/`RGBX` (`r=0, g=8, b=16` on little-endian ARM64).
 - **Photo results (2 images):** Colors rendered exactly per `DESIGN.md` (deep blue sky, warm peach/gold sun, dusty rose and teal ridges, peach `Notes`, mint `Settings`, soft blue `System`, charcoal editor with cool slate keys and mint `return`), and `12:13 UTC` cleared the punch-hole camera cutout cleanly.
 
-Trial 8 authorizations are spent. The phone remains running Trial 8 in RAM on USB power with no internal partitions mounted.
+Trial 8 authorizations are spent.
+
+### Ninth physical BOOT trial — live battery, `--sync-time`, and auto-refresh verified (2026-12-28)
+
+- **Transfer & boot:** Returned via button-free `--reboot-download`. `private/stock/mobile-diag.host-only.img` (`1a77ba4fe0a89b23b841e27581ea2ceed429c8988cbabfd630477062a249e62d`, `61,865,984` B, `456,617`-byte initramfs) flashed cleanly with `--no-reboot` (`EXIT_CODE=0`), `close-pc-screen --resume` exited `0`, and port `3-5` enumerated as `0525:a4a7` (`/dev/ttyACM0`) at +28.1 s. Logs are in ignored `private/stock/trial-mobile-diag-9/`.
+- **Verified live on hardware (2 photos + `diag`):**
+  - `--sync-time` (`set-time <epoch>`) updated the live RAM clock from `12:20 / Tuesday, January 1` to **`15:45 / Monday, December 28 / UTC`** without rebooting or touching storage.
+  - Status bar displayed live battery **`89%+`** matching `POWER=battery.capacity:89` and `POWER=battery.status:Charging` (`4119000` uV, `347` = 34.7°C).
+  - `BOOTLOG`: `MOBILE_READY PID=1` → `MOBILE_USB_BOUND` → `MOBILE_DIAG_SERVING` → `MOBILE_DISPLAY_READY` → `MOBILE_TOUCH_READY`.
+  - `UFS_PART=none` because `emit_ufs_parts()` matched uppercase PIT names (`CACHE`/`SUPER`/...) instead of lowercase GPT `PARTNAME=` values (fixed to `strcasecmp()` in `linux/usb-diag.c` for the next build).
+- **Host kernel config verified:** `CONFIG_USB_CONFIGFS_NCM=y` / `CONFIG_USB_F_NCM=y` (USB Ethernet) and `CONFIG_SCSC_CORE=y` with `CONFIG_SCSC_CORE_FW_LOCATION="/vendor/etc/wifi"` (Wi-Fi firmware path).
+
+Trial 9 authorizations are spent. The phone remains running Trial 9 in RAM on USB power with no internal partitions mounted.

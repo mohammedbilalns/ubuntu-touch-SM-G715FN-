@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
+#include <poll.h>
 #include <stddef.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -113,7 +114,26 @@ int mobile_fbdev_run(void (*render_cb)(void),
             if (status_cb)
                 status_cb("MOBILE_TOUCH_READY");
             int tx, ty;
-            while (touch_next(input, &state, &tx, &ty) > 0) {
+            struct pollfd pfd = { .fd = input, .events = POLLIN };
+            for (;;) {
+                int pr = poll(&pfd, 1, 15000);
+                if (pr < 0) {
+                    if (errno == EINTR)
+                        continue;
+                    break;
+                }
+                if (pr == 0) {
+                    // Periodic redraw keeps live clock and battery percentage fresh.
+                    render_cb();
+                    mobile_fbdev_blit2x_fmt(src, pixels, r_shift, g_shift, b_shift);
+                    if (ioctl(fd, FBIOPAN_DISPLAY, &v) < 0) {
+                        failed = 7;
+                        break;
+                    }
+                    continue;
+                }
+                if (touch_next(input, &state, &tx, &ty) <= 0)
+                    break;
                 tap_cb(mobile_fbdev_scale_coord(tx, WIDTH, MOBILE_W),
                        mobile_fbdev_scale_coord(ty, HEIGHT, MOBILE_H));
                 render_cb();
