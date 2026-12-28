@@ -1,0 +1,78 @@
+# Galaxy XCover Pro SM-G715FN — native Linux only
+
+Build the [Linux-only port](LINUX-BOOT-PLAN.md) for `xcoverpro`. The intended normal boot path goes directly to an ARM64 Linux kernel and Linux initramfs. No OS menu, Android userspace, Halium container or Android fallback is required. Samsung firmware and boot image formats remain relevant to hardware compatibility.
+
+The target design does not authorize changing the phone. Keep all power, transition and storage safeguards below in force. There is no verified way to start the proposed image on this handset under these rules yet.
+
+## Never power off the phone
+
+**Keep the phone powered on. Only reboot into Samsung Download Mode or a verified UEFI environment. Use ADB or Heimdall exclusively for these transitions.**
+
+This rule applies to agents, scripts, tests, troubleshooting instructions and recovery plans. Treat the power and volume buttons as unavailable.
+
+- Never shut down, halt, power-cycle, pull the battery, drain the battery or use a hardware key combination. Keep stable power and a reliable USB data connection.
+- Never issue a plain reboot or target Android, recovery, bootloader, fastboot or any other mode. Do not use a shell reboot, Fastboot, Odin, a GUI or a hardware reset as a fallback.
+- Check for implicit reboots in installers, tool defaults, cleanup handlers and failure paths. Reject any operation whose final mode is unknown or outside the two allowed destinations.
+- If neither approved tool can reach the requested mode safely, **leave the phone in its current state**. Report the current mode, the failed check and what remains unverified. Continue host-only work where possible.
+
+## Mode selection
+
+Samsung Download Mode and UEFI are distinct. Being allowed to enter a mode does not establish that the phone supports it.
+
+| Current state | Permitted action |
+| --- | --- |
+| Android with authorized USB ADB | After the checks below, use the serial-specific ADB command to request Download Mode. |
+| Already in Download Mode | Use `heimdall detect` to check connectivity. Skip the reboot if this is the requested mode. |
+| Verified custom UEFI | If UEFI is the goal, stay there. Follow only a documented ADB or Heimdall transition verified for this build. |
+| Unknown mode, ambiguous device, offline or unauthorized ADB | Stop device operations. Do not guess a command or retry blindly. |
+
+### Before any transition
+
+1. Confirm that the task calls for a mode change. Building, inspecting sources and running tests never require rebooting the phone.
+2. Identify the exact model, firmware build, current mode and intended USB device. Check battery charge and USB stability. Do not depend on physical buttons to recover.
+3. Verify a button-free way to retain or regain control in the destination mode. If the plan depends on an unverified exit path, stay in the current mode.
+4. Check installed tool versions and command help. Confirm the destination and all side effects before execution.
+
+### Android to Samsung Download Mode
+
+Inspect the target first. Set `SERIAL` to the verified USB device from `adb devices -l`. Keep it out of committed files and shared logs.
+
+```sh
+adb devices -l
+adb -s "${SERIAL:?Set the verified USB serial}" shell getprop ro.product.model
+adb -s "${SERIAL:?}" shell getprop ro.product.device
+adb -s "${SERIAL:?}" shell getprop ro.build.fingerprint
+adb -s "${SERIAL:?}" shell dumpsys battery
+```
+
+Only after the checks pass and Download Mode is requested, run this single transition.
+
+```sh
+adb -s "${SERIAL:?}" reboot download
+```
+
+Wait for USB re-enumeration. Confirm that the intended phone is the only compatible target visible to Heimdall, then run `heimdall detect`. ADB disconnecting alone does not prove success. If detection fails, stop and report the result.
+
+### UEFI and Heimdall limits
+
+- No UEFI entry command is verified for this project yet. Require evidence for the exact handset, installed boot chain, supported command and expected USB or screen indicator before enabling this path.
+- Do not invent a UEFI reboot argument or assume that Download Mode, recovery or a bootloader prompt leads to UEFI.
+- Heimdall communicates with a device already in Download Mode. Detection does not reboot the device. Never use a PIT transfer or flash as a reboot shortcut.
+- For any separately authorized Heimdall operation, check whether it reboots automatically. Suppress automatic reboot with `--no-reboot` where supported and appropriate to remain in Download Mode. This flag does not select UEFI. If the resulting state is uncertain, do not run the operation.
+
+## Linux-only development
+
+Consult [resources.md](resources.md) and [the pinned kernel research](KERNEL-RESEARCH.md) before choosing sources. Start with a self-contained Linux initramfs. Prototype a verified microSD root filesystem with a virtual disk on the host. If the root is unavailable, keep Linux diagnostics running in RAM. Do not automatically restart, format storage or search internal partitions for a substitute.
+
+- Treat the existing OS as a source of read-only hardware evidence. Protect user data and restoration options. Removing Android from the design does not require erasing any partitions.
+- Start with read-only inventory and host-side builds. Record model, firmware, kernel source revision, boot image format and storage layout before choosing a port.
+- Treat other Exynos 9611 devices as references only. Never flash another model's images or reuse its partition addresses. A microSD root filesystem still needs a compatible kernel and boot path.
+- Keep build, image packaging, validation and device operations separate. Default to a dry run. Never make a build, test or cleanup command change the phone's state.
+- A mode change does not authorize unlocking, wiping, flashing, repartitioning, changing verified boot or writing storage. Before destructive work, require explicit authorization, verified backups, matching stock firmware and a restoration plan compatible with the power rules.
+- Keep code modular. Isolate ADB and Heimdall calls behind a shared mode check. Accept only explicit destinations and reject missing or unknown values. Keep firmware, private keys, device identifiers and raw dumps out of version control.
+
+## Verification and handoff
+
+Test mode selection with mocked tools. Cover a wrong serial, multiple devices, unauthorized ADB, missing UEFI support, an implicit reboot, a detection timeout and an already-correct mode. Verify that failures never trigger a second transition, shutdown or write.
+
+Report what changed, which checks ran, what remains untested and the last confirmed device state. Distinguish a host build or emulator result from a successful boot on this phone. Never reboot for cleanup.
