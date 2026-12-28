@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/fs.h>
+#include <linux/loop.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -144,18 +145,20 @@ int cache_sha256_fd(int fd, unsigned long long *total_bytes, char out_hex[65])
     return 0;
 }
 
-static void write_status(const char *msg, char *out, size_t cap)
+static void write_status(const char *status_path, const char *msg, char *out, size_t cap)
 {
     if (out && cap)
         snprintf(out, cap, "%s", msg);
-    int fd = open("/cache.status", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (!status_path)
+        return;
+    int fd = open(status_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (fd >= 0) {
         dprintf(fd, "%s\n", msg);
         close(fd);
     }
 }
 
-static int find_cache_partition(char dev_name[32], char *err, size_t err_cap)
+static int find_ufs_partition(const char *target_part, char dev_name[32], char *err, size_t err_cap)
 {
     DIR *dir = opendir("/sys/class/block");
     if (!dir) {
@@ -178,15 +181,15 @@ static int find_cache_partition(char dev_name[32], char *err, size_t err_cap)
         if (n <= 0)
             continue;
         buf[n] = '\0';
-        int is_cache = 0;
+        int match = 0;
         char *save = NULL;
         for (char *line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
-            if (strncasecmp(line, "PARTNAME=", 9) == 0 && strcasecmp(line + 9, "cache") == 0) {
-                is_cache = 1;
+            if (strncasecmp(line, "PARTNAME=", 9) == 0 && strcasecmp(line + 9, target_part) == 0) {
+                match = 1;
                 break;
             }
         }
-        if (!is_cache)
+        if (!match)
             continue;
         // Require the device to sit under Exynos UFS controller 13520000.ufs.
         char entry_path[320], resolved[PATH_MAX];
@@ -196,7 +199,7 @@ static int find_cache_partition(char dev_name[32], char *err, size_t err_cap)
             continue;
         if (found) {
             closedir(dir);
-            snprintf(err, err_cap, "duplicate-cache");
+            snprintf(err, err_cap, "duplicate-%s", target_part);
             return -1;
         }
         if (strlen(ent->d_name) >= 32)
@@ -206,23 +209,26 @@ static int find_cache_partition(char dev_name[32], char *err, size_t err_cap)
     }
     closedir(dir);
     if (!found) {
-        snprintf(err, err_cap, "missing-cache");
+        snprintf(err, err_cap, "missing-%s", target_part);
         return -1;
     }
     return 0;
 }
 
-int cache_probe_mount_ro(const char *expected_sha256,
-                         unsigned long long expected_bytes,
-                         char *status_out, size_t status_cap)
+int ufs_probe_mount_ro(const char *partname,
+                       const char *mount_dir,
+                       const char *status_path,
+                       const char *expected_sha256,
+                       unsigned long long expected_bytes,
+                       char *status_out, size_t status_cap)
 {
     char dev_name[32] = {0}, reason[96] = {0};
-    if (!expected_sha256 || strlen(expected_sha256) != 64) {
-        write_status("unconfigured", status_out, status_cap);
+    if (!partname || !mount_dir || !expected_sha256 || strlen(expected_sha256) != 64) {
+        write_status(status_path, "unconfigured", status_out, status_cap);
         return -1;
     }
-    if (find_cache_partition(dev_name, reason, sizeof reason) != 0) {
-        write_status(reason, status_out, status_cap);
+    if (find_ufs_partition(partname, dev_name, reason, sizeof reason) != 0) {
+        write_status(status_path, reason, status_out, status_cap);
         return -1;
     }
     char dev_path[64];
@@ -230,53 +236,216 @@ int cache_probe_mount_ro(const char *expected_sha256,
     int fd = open(dev_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
         snprintf(reason, sizeof reason, "open-failed(%s:%d)", dev_name, errno);
-        write_status(reason, status_out, status_cap);
+        write_status(status_path, reason, status_out, status_cap);
         return -1;
     }
     unsigned long long size = 0;
     if (ioctl(fd, BLKGETSIZE64, &size) != 0 || size != expected_bytes) {
         close(fd);
         snprintf(reason, sizeof reason, "wrong-size(%s:%llu)", dev_name, size);
-        write_status(reason, status_out, status_cap);
+        write_status(status_path, reason, status_out, status_cap);
         return -1;
     }
     int ro = 1;
     if (ioctl(fd, BLKROSET, &ro) != 0 || ioctl(fd, BLKROGET, &ro) != 0 || ro != 1) {
         close(fd);
         snprintf(reason, sizeof reason, "protect-failed(%s:%d)", dev_name, errno);
-        write_status(reason, status_out, status_cap);
+        write_status(status_path, reason, status_out, status_cap);
         return -1;
     }
+    write_status(status_path, "hashing", status_out, status_cap);
     char actual[65];
     unsigned long long hashed = 0;
     int hrc = cache_sha256_fd(fd, &hashed, actual);
     close(fd);
     if (hrc != 0 || hashed != expected_bytes) {
         snprintf(reason, sizeof reason, "read-failed(%s:%llu)", dev_name, hashed);
-        write_status(reason, status_out, status_cap);
+        write_status(status_path, reason, status_out, status_cap);
         return -1;
     }
     if (strcmp(actual, expected_sha256) != 0) {
         snprintf(reason, sizeof reason, "bad-digest(%s:%.12s)", dev_name, actual);
-        write_status(reason, status_out, status_cap);
+        write_status(status_path, reason, status_out, status_cap);
         return -1;
     }
     if (mkdir("/mnt", 0755) != 0 && errno != EEXIST) {
-        write_status("mkdir-mnt-failed", status_out, status_cap);
+        write_status(status_path, "mkdir-mnt-failed", status_out, status_cap);
         return -1;
     }
-    if (mkdir("/mnt/cache", 0755) != 0 && errno != EEXIST) {
-        write_status("mkdir-cache-failed", status_out, status_cap);
+    if (mkdir(mount_dir, 0755) != 0 && errno != EEXIST) {
+        write_status(status_path, "mkdir-target-failed", status_out, status_cap);
         return -1;
     }
-    if (mount(dev_path, "/mnt/cache", "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID, "noload") != 0) {
+    if (mount(dev_path, mount_dir, "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID, "noload") != 0) {
         snprintf(reason, sizeof reason, "mount-failed(%s:%d)", dev_name, errno);
-        write_status(reason, status_out, status_cap);
+        write_status(status_path, reason, status_out, status_cap);
         return -1;
     }
-    int ok = access("/mnt/cache/usr/sbin/mobile-fbdev", X_OK) == 0 &&
-             access("/mnt/cache/usr/sbin/usb-diag", X_OK) == 0;
+    char bin1[160], bin2[160];
+    snprintf(bin1, sizeof bin1, "%s/usr/sbin/mobile-fbdev", mount_dir);
+    snprintf(bin2, sizeof bin2, "%s/usr/sbin/usb-diag", mount_dir);
+    int ok = access(bin1, X_OK) == 0 && access(bin2, X_OK) == 0;
     snprintf(reason, sizeof reason, ok ? "verified-ro(%s)" : "mounted-incomplete(%s)", dev_name);
-    write_status(reason, status_out, status_cap);
+    write_status(status_path, reason, status_out, status_cap);
     return ok ? 0 : -1;
+}
+
+static int sha256_range(int fd, unsigned long long offset, unsigned long long length, char out_hex[65])
+{
+    static uint8_t chunk[262144];
+    if (lseek(fd, (off_t)offset, SEEK_SET) != (off_t)offset)
+        return -1;
+    struct sha256_ctx c;
+    sha256_init(&c);
+    unsigned long long rem = length;
+    while (rem > 0) {
+        size_t want = rem > sizeof chunk ? sizeof chunk : (size_t)rem;
+        ssize_t n = read(fd, chunk, want);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        if (n == 0)
+            return -1;
+        sha256_update(&c, chunk, (size_t)n);
+        rem -= (unsigned long long)n;
+    }
+    sha256_final(&c, out_hex);
+    return 0;
+}
+
+static int bind_loop_ro(const char *dev_path, unsigned long long offset,
+                        unsigned long long size, char loop_path[32])
+{
+    int backing = open(dev_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (backing < 0)
+        return -1;
+    int ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+    int num = ctl >= 0 ? ioctl(ctl, LOOP_CTL_GET_FREE) : 0;
+    if (ctl >= 0)
+        close(ctl);
+    if (num < 0)
+        num = 0;
+    snprintf(loop_path, 32, "/dev/loop%d", num);
+    int lfd = open(loop_path, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+    if (lfd < 0) {
+        close(backing);
+        return -1;
+    }
+    if (ioctl(lfd, LOOP_SET_FD, backing) != 0) {
+        close(lfd);
+        close(backing);
+        return -1;
+    }
+    struct loop_info64 info;
+    memset(&info, 0, sizeof info);
+    info.lo_offset = offset;
+    info.lo_sizelimit = size;
+    info.lo_flags = LO_FLAGS_READ_ONLY;
+    int rc = ioctl(lfd, LOOP_SET_STATUS64, &info);
+    if (rc != 0)
+        ioctl(lfd, LOOP_CLR_FD, 0);
+    close(lfd);
+    close(backing);
+    return rc;
+}
+
+int ufs_probe_mount_ro_extents(const char *partname,
+                               const char *mount_dir,
+                               const char *status_path,
+                               unsigned long long expected_bytes,
+                               unsigned long long mount_offset,
+                               const struct ufs_extent *extents,
+                               unsigned extent_count,
+                               char *status_out, size_t status_cap)
+{
+    char dev_name[32] = {0}, reason[96] = {0};
+    if (!partname || !mount_dir || !extents || !extent_count) {
+        write_status(status_path, "unconfigured", status_out, status_cap);
+        return -1;
+    }
+    if (find_ufs_partition(partname, dev_name, reason, sizeof reason) != 0) {
+        write_status(status_path, reason, status_out, status_cap);
+        return -1;
+    }
+    char dev_path[64];
+    snprintf(dev_path, sizeof dev_path, "/dev/%s", dev_name);
+    int fd = open(dev_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        snprintf(reason, sizeof reason, "open-failed(%s:%d)", dev_name, errno);
+        write_status(status_path, reason, status_out, status_cap);
+        return -1;
+    }
+    unsigned long long size = 0;
+    if (ioctl(fd, BLKGETSIZE64, &size) != 0 || size != expected_bytes) {
+        close(fd);
+        snprintf(reason, sizeof reason, "wrong-size(%s:%llu)", dev_name, size);
+        write_status(status_path, reason, status_out, status_cap);
+        return -1;
+    }
+    int ro = 1;
+    if (ioctl(fd, BLKROSET, &ro) != 0 || ioctl(fd, BLKROGET, &ro) != 0 || ro != 1) {
+        close(fd);
+        snprintf(reason, sizeof reason, "protect-failed(%s:%d)", dev_name, errno);
+        write_status(status_path, reason, status_out, status_cap);
+        return -1;
+    }
+    write_status(status_path, "verifying", status_out, status_cap);
+    for (unsigned i = 0; i < extent_count; ++i) {
+        char actual[65];
+        if (sha256_range(fd, extents[i].offset, extents[i].length, actual) != 0) {
+            close(fd);
+            snprintf(reason, sizeof reason, "read-failed(%s:ext%u)", dev_name, i);
+            write_status(status_path, reason, status_out, status_cap);
+            return -1;
+        }
+        if (strcmp(actual, extents[i].sha256) != 0) {
+            close(fd);
+            snprintf(reason, sizeof reason, "bad-extent(%s:ext%u:%.10s)", dev_name, i, actual);
+            write_status(status_path, reason, status_out, status_cap);
+            return -1;
+        }
+    }
+    close(fd);
+    if (mkdir("/mnt", 0755) != 0 && errno != EEXIST) {
+        write_status(status_path, "mkdir-mnt-failed", status_out, status_cap);
+        return -1;
+    }
+    if (mkdir(mount_dir, 0755) != 0 && errno != EEXIST) {
+        write_status(status_path, "mkdir-target-failed", status_out, status_cap);
+        return -1;
+    }
+    char mount_dev[64];
+    if (mount_offset > 0) {
+        char loop_path[32];
+        if (bind_loop_ro(dev_path, mount_offset, expected_bytes - mount_offset, loop_path) != 0) {
+            snprintf(reason, sizeof reason, "loop-failed(%s:%d)", dev_name, errno);
+            write_status(status_path, reason, status_out, status_cap);
+            return -1;
+        }
+        snprintf(mount_dev, sizeof mount_dev, "%s", loop_path);
+    } else {
+        snprintf(mount_dev, sizeof mount_dev, "%s", dev_path);
+    }
+    if (mount(mount_dev, mount_dir, "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID, "noload") != 0) {
+        snprintf(reason, sizeof reason, "mount-failed(%s:%d)", dev_name, errno);
+        write_status(status_path, reason, status_out, status_cap);
+        return -1;
+    }
+    char bin1[160], bin2[160];
+    snprintf(bin1, sizeof bin1, "%s/usr/sbin/mobile-fbdev", mount_dir);
+    snprintf(bin2, sizeof bin2, "%s/usr/sbin/usb-diag", mount_dir);
+    int ok = access(bin1, X_OK) == 0 && access(bin2, X_OK) == 0;
+    snprintf(reason, sizeof reason, ok ? "verified-ro(%s)" : "mounted-incomplete(%s)", dev_name);
+    write_status(status_path, reason, status_out, status_cap);
+    return ok ? 0 : -1;
+}
+
+int cache_probe_mount_ro(const char *expected_sha256,
+                         unsigned long long expected_bytes,
+                         char *status_out, size_t status_cap)
+{
+    return ufs_probe_mount_ro("cache", "/mnt/cache", "/cache.status",
+                              expected_sha256, expected_bytes, status_out, status_cap);
 }

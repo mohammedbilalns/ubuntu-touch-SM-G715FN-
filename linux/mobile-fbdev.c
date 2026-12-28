@@ -292,7 +292,38 @@ int mobile_fbdev_pid1_run(void (*render_cb)(void),
         start_usb_diag("dummy_udc.0");
     else if (handset)
         start_usb_diag("13200000.dwc3");
-#ifdef CACHE_ROOT_SHA256
+#ifdef SUPER_EXTENTS_INC
+#include "super-extents.inc"
+#endif
+#ifdef SUPER_EXTENTS_INC
+    if (handset) {
+        // Verify written RAW extents (~81 MiB, ~1-2 s) in a non-blocking child.
+        pid_t p = fork();
+        if (p == 0) {
+            char msg[128], log_line[160];
+            ufs_probe_mount_ro_extents("super", "/mnt/super", "/super.status",
+                                       6644826112ULL, 1048576ULL,
+                                       SUPER_EXTENTS, SUPER_EXTENT_COUNT,
+                                       msg, sizeof msg);
+            snprintf(log_line, sizeof log_line, "SUPER_PROBE %s", msg);
+            log_status(log_line);
+            _exit(0);
+        }
+    }
+#elif defined(SUPER_ROOT_SHA256)
+    if (handset) {
+        // Verify 6.19 GiB sda25:super in a child so UI, diag, and reboot-download stay instant.
+        pid_t p = fork();
+        if (p == 0) {
+            char msg[128], log_line[160];
+            ufs_probe_mount_ro("super", "/mnt/super", "/super.status",
+                               SUPER_ROOT_SHA256, 6644826112ULL, msg, sizeof msg);
+            snprintf(log_line, sizeof log_line, "SUPER_PROBE %s", msg);
+            log_status(log_line);
+            _exit(0);
+        }
+    }
+#elif defined(CACHE_ROOT_SHA256)
     if (handset) {
         char cache_msg[128];
         cache_probe_mount_ro(CACHE_ROOT_SHA256, 209715200ULL, cache_msg, sizeof cache_msg);

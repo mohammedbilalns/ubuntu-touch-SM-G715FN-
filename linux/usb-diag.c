@@ -257,6 +257,51 @@ static void emit_ufs_parts(int out)
         dprintf(out, "UFS_PART=none(sd_seen=%d)\n", sd_seen);
 }
 
+static void emit_super_head(int out)
+{
+    // Read-only diagnostic sample of sda25 header offsets (never writes a byte).
+    int fd = open("/dev/sda25", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        dprintf(out, "SUPER_HEAD=unavailable(%d)\n", errno);
+        return;
+    }
+    static const off_t offsets[] = {0x0, 0x430, 0x1000, 0x2000, 0x10000, 0x31b000};
+    for (unsigned i = 0; i < sizeof offsets / sizeof offsets[0]; ++i) {
+        unsigned char b[16];
+        ssize_t n = pread(fd, b, sizeof b, offsets[i]);
+        if (n == (ssize_t)sizeof b) {
+            dprintf(out, "SUPER_HEAD_%llx=", (unsigned long long)offsets[i]);
+            for (unsigned j = 0; j < sizeof b; ++j)
+                dprintf(out, "%02x", b[j]);
+            dprintf(out, "\n");
+        }
+    }
+    // Check which 64 KiB chunks in ext0[0..3260416] are all-zero.
+    unsigned char buf[65536];
+    for (unsigned off = 0; off < 3260416; off += sizeof buf) {
+        size_t want = 3260416 - off < sizeof buf ? 3260416 - off : sizeof buf;
+        if (pread(fd, buf, want, off) != (ssize_t)want)
+            break;
+        int nz = 0;
+        for (size_t j = 0; j < want; ++j)
+            if (buf[j]) { nz = 1; break; }
+        if (!nz)
+            dprintf(out, "SUPER_ZERO64K=0x%x\n", off);
+    }
+    // Also find first non-zero byte in [0..8192).
+    if (pread(fd, buf, 8192, 0) == 8192) {
+        int first = -1;
+        for (int j = 0; j < 8192; ++j)
+            if (buf[j]) { first = j; break; }
+        dprintf(out, "SUPER_FIRST_NZ=%d\n", first);
+    }
+    // Check backup ext4 superblock magic at block 32768 (offset 0x8000438).
+    unsigned char sb[2];
+    if (pread(fd, sb, 2, 0x8000438LL) == 2)
+        dprintf(out, "SUPER_BACKUP_SB=%02x%02x\n", sb[0], sb[1]);
+    close(fd);
+}
+
 static void emit_multiline_bounded(int out, const char *key, const char *path, int max_lines)
 {
     char buf[4096];
@@ -274,6 +319,8 @@ static void emit_multiline_bounded(int out, const char *key, const char *path, i
         dprintf(out, "%s=%s\n", key, line);
     }
 }
+
+static int is_xcoverpro_handset(void);
 
 int usb_diag_write_report(int fd)
 {
@@ -296,6 +343,9 @@ int usb_diag_write_report(int fd)
     emit_power_supplies(fd);
     emit_net_interfaces(fd);
     emit_ufs_parts(fd);
+    emit_file_line(fd, "SUPER_STATUS", "/super.status");
+    if (is_xcoverpro_handset())
+        emit_super_head(fd);
     emit_file_line(fd, "CACHE_STATUS", "/cache.status");
     emit_multiline_bounded(fd, "MOUNT", "/proc/self/mounts", 16);
     emit_multiline_bounded(fd, "BOOTLOG", "/boot.log", 24);

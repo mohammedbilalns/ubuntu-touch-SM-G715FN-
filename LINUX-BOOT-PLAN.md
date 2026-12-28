@@ -351,4 +351,22 @@ Trial 10 authorizations are spent.
   - Recovery booted once at +29.4 s, ran `Resizing data...` cleanly with no error code, and a single normal `adb reboot` returned **straight to Trial 10 Linux PID 1 (`0525:a4a7`, `/dev/ttyACM0`) at +28.3 s**.
 - **Takeaway for persistent UFS:** Leave `CACHE` (`sda28`) alone on Samsung stock bootloaders; target `SUPER` (`sda25`, `6,644,826,112` B) for the persistent Linux-only rootfs (see [UFS-ROOTFS-PLAN.md](UFS-ROOTFS-PLAN.md)).
 
-Trial 11 authorizations are spent. The phone is running Trial 10 (`2310e67f…`) in RAM on USB power with stock `CACHE` restored and no internal partitions mounted.
+Trial 11 authorizations are spent.
+
+### Twelfth to sixteenth physical trials — verified persistent `6.19 GiB` `SUPER` (`sda25`) rootfs mounted on hardware (2026-12-28)
+
+- **Trial 12 (`BOOT` `cc661575…` + `img2simg` `SUPER` `68d00f4b…`):** `img2simg` emitted 109 `FILL` (`0xcac2`) chunks (~6.0 GiB of zeros), causing Download Mode `EndSession` to time out (`EXIT_CODE=1`) and dropping USB. After re-entering Download Mode cleanly via Vol Up + Vol Down + USB (showing the expected update-error prompt), flashing `BOOT` alone booted Trial 12 Linux (+29.3 s, no recovery loop), confirming `SUPER` does not trigger Samsung's post-flash recovery. Full-partition software SHA-256 finished with `bad-digest(sda25:fa42881fe290)`.
+- **Trial 13 (`BOOT` `04ba6ddf…` + Samsung-native `RAW`+`DONT_CARE` `SUPER` `d0cb4915…`):** `scripts/sparse-samsung.py` converted `FILL` zero runs into `DONT_CARE` (`0xcac3`, matching stock `super.sparse.img`) and emitted 24 verified `RAW` extents (`80.99 MiB`). Upload finished cleanly in seconds (`EXIT_CODE=0`), booted in +27.2 s, and reported `bad-extent(sda25:ext0:e065bbac51)`.
+- **Trials 14 & 15 (`BOOT` `0ecf14e0…` / `93a56f41…`, read-only `sda25` sampling):** Confirmed `0x1000`, `0x2000`, `0x10000`, and `0x31b000` on `sda25` matched our written `ext4` image byte-for-byte, while bytes inside `0x400..0x7ff` (the `ext4` superblock at offset `0x400`) were zeroed (`SUPER_FIRST_NZ=1025`, `SUPER_HEAD_430=0000...`).
+- **Trial 16 (`BOOT` `7e3e38f2…` + 1 MiB-shifted `SUPER` `711b0891…`) — VERIFIED MOUNT:**
+  - `private/stock/trial-super-16/super-root-1m.sparse.img` (`84,923,980` B, pure `RAW`+`DONT_CARE`) leaves a `256`-block `DONT_CARE` prefix covering `0x0..0xFFFFF` and places the `6,643,777,536`-byte `ext4` rootfs at offset `1 MiB` (`0x100000`).
+  - Fresh-session `heimdall flash --BOOT ... --SUPER ... --no-reboot` finished cleanly (`EXIT_CODE=0`); `close-pc-screen --resume` exited `0`; port `3-5` enumerated as `0525:a4a7` (`/dev/ttyACM0`) at +28.3 s.
+  - **Live `diag` output confirmed:**
+    - `UFS_PART=sda25:super:6644826112`
+    - `SUPER_STATUS=verified-ro(sda25)`
+    - `MOUNT=/dev/loop0 /mnt/super ext4 ro,nosuid,nodev,relatime,norecovery 0 0`
+    - `BOOTLOG=xcover: SUPER_PROBE verified-ro(sda25)`
+  - All 24 written `RAW` extents (`80.99 MiB`) passed SHA-256 verification under `BLKROSET=1`, bound via `/dev/loop0` (`lo_offset=1048576`, `LO_FLAGS_READ_ONLY`), and confirmed both `/mnt/super/usr/sbin/mobile-fbdev` and `/mnt/super/usr/sbin/usb-diag` are executable.
+- `CACHE`, `USERDATA`, `METADATA`, `DTBO`, `RECOVERY`, `VBMETA`, and `PIT` remain **untouched**. Logs are in ignored `private/stock/trial-super-12/` through `private/stock/trial-super-16/`.
+
+Trial 12–16 authorizations are spent. The phone is running Trial 16 (`7e3e38f2…`) on USB power with the verified 6.19 GiB `SUPER` Linux-only rootfs mounted read-only at `/mnt/super`.

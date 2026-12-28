@@ -7,12 +7,15 @@ work=$(mktemp -d "$PWD/out/mobile-diag.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/tree"/{dev,proc,sys}
 python3 scripts/mobile-font.py > "$work/fonts.inc"
-cache_sha=""
-if [[ -f out/cache-root.ext4 ]]; then
-    cache_sha=$(sha256sum out/cache-root.ext4 | awk '{ print $1 }')
-fi
 extra_flags=()
-if [[ -n "$cache_sha" ]]; then
+if [[ -f out/super-extents.inc ]]; then
+    cp out/super-extents.inc "$work/super-extents.inc"
+    extra_flags+=(-DSUPER_EXTENTS_INC)
+elif [[ -f out/super-rootfs.SHA256SUMS ]]; then
+    super_sha=$(sed -n 's/^raw_sha256=//p' out/super-rootfs.SHA256SUMS)
+    extra_flags+=(-DSUPER_ROOT_SHA256="\"$super_sha\"")
+elif [[ -f out/cache-root.ext4 ]]; then
+    cache_sha=$(sha256sum out/cache-root.ext4 | awk '{ print $1 }')
     extra_flags+=(-DCACHE_ROOT_SHA256="\"$cache_sha\"")
 fi
 aarch64-linux-gnu-gcc -Os -Wall -Wextra -Werror -static -s \
