@@ -1,0 +1,19 @@
+--- a/drivers/usb/gadget/function/u_ether.c
++++ b/drivers/usb/gadget/function/u_ether.c
+@@ -1549,9 +1549,13 @@ int gether_alloc_request(struct gether *link)
+ 		dev->dl_max_pkts_per_xfer = link->dl_max_pkts_per_xfer;
+ 	}
+ 
+-	result = alloc_requests(dev, link, qlen(dev->gadget,
+-				dev->qmult));
+-	printk("usb: %s qlen %d\n", __func__, qlen(dev->gadget, dev->qmult));
++	/* Samsung calls this from bind() before enumeration, when speed is UNKNOWN.
++	 * Allocate the full dual-speed queue so QMULT_DEFAULT=10 cannot deadlock TX.
++	 */
++	result = alloc_requests(dev, link,
++				gadget_is_dualspeed(dev->gadget)
++					? dev->qmult * DEFAULT_QLEN
++					: DEFAULT_QLEN);
+ 	return result;
+ }
+ 

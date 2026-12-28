@@ -9,6 +9,12 @@
 #include <stddef.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#ifndef MOBILE_FBDEV_PID1
+#include <signal.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#endif
 #include <unistd.h>
 
 _Static_assert((int)FB_W == (int)WIDTH && (int)FB_H == (int)HEIGHT,
@@ -58,6 +64,44 @@ static int read_mode(int fd, struct fb_var_screeninfo *v, size_t size)
            fixed.line_length == 4 * WIDTH && fixed.smem_len >= size;
 }
 
+#ifndef MOBILE_FBDEV_PID1
+static void start_super_ssh(void)
+{
+    if (getpid() != 1 || access("/usr/sbin/dropbear", X_OK) != 0 ||
+        access("/usr/bin/dropbearkey", X_OK) != 0)
+        return;
+    pid_t p = fork();
+    if (p != 0)
+        return;
+    signal(SIGCHLD, SIG_DFL);
+    (void)mkdir("/run/dropbear", 0700);
+    int logfd = open("/tmp/dropbear.log", O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (logfd >= 0) {
+        dup2(logfd, STDOUT_FILENO);
+        dup2(logfd, STDERR_FILENO);
+        close(logfd);
+    }
+    const char *key = "/run/dropbear/dropbear_ed25519_host_key";
+    if (access(key, R_OK) != 0) {
+        pid_t kg = fork();
+        if (kg == 0) {
+            char *kargv[] = { "dropbearkey", "-t", "ed25519", "-f", (char *)key, NULL };
+            execv("/usr/bin/dropbearkey", kargv);
+            _exit(127);
+        }
+        if (kg > 0)
+            waitpid(kg, NULL, 0);
+    }
+    if (access(key, R_OK) != 0)
+        _exit(1);
+    setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
+    setenv("HOME", "/root", 1);
+    char *sargv[] = { "dropbear", "-E", "-F", "-s", "-p", "22", "-r", (char *)key, NULL };
+    execv("/usr/sbin/dropbear", sargv);
+    _exit(127);
+}
+#endif
+
 int mobile_fbdev_run(void (*render_cb)(void),
                      const unsigned char src[MOBILE_H][MOBILE_W][3],
                      void (*tap_cb)(int x, int y),
@@ -90,6 +134,10 @@ int mobile_fbdev_run(void (*render_cb)(void),
     // SM-G715FN Exynos DPU20 physically scans out R,G,B,A (0xffBBGGRR on LE) even when
     // fb_var_screeninfo reports 16/8/0; boot-status missed it because R==B in grey/mint.
     const unsigned r_shift = 0, g_shift = 8, b_shift = 16;
+
+#ifndef MOBILE_FBDEV_PID1
+    start_super_ssh();
+#endif
 
     render_cb();
     mobile_fbdev_blit2x_fmt(src, pixels, r_shift, g_shift, b_shift);
@@ -431,6 +479,8 @@ int mobile_fbdev_pid1_run(void (*render_cb)(void),
                 mount("sysfs", "/mnt/super/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_RDONLY, NULL) == 0) {
                 (void)mount("tmpfs", "/mnt/super/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=16m");
                 (void)mount("tmpfs", "/mnt/super/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777,size=64m");
+                (void)mkdir("/mnt/super/dev/pts", 0755);
+                (void)mount("devpts", "/mnt/super/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "gid=5,mode=0620");
                 if (chroot("/mnt/super") == 0 && chdir("/") == 0) {
                     char *args[] = { "/usr/sbin/mobile-fbdev", "Ubuntu 22.04.5 LTS (SUPER)", NULL };
                     execv(args[0], args);

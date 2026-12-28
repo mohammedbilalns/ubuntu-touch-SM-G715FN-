@@ -1,88 +1,138 @@
 #!/usr/bin/env bash
-# Build a host-only sparse ext4 rootfs matching SM-G715FN sda25:super (6,644,826,112 B).
-# Never writes to any physical device. Uses streaming verification (no duplicate 6 GiB file).
+# Build a host-only Samsung-native 1 MiB-shifted sparse ext4 rootfs matching
+# SM-G715FN sda25:super (6,644,826,112 B = 1 MiB DONT_CARE prefix + 6,643,777,536 B ext4).
+# Never writes to any physical device. Never commits private firmware or SSH keys.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 super_bytes=6644826112
-super_blocks=1622272
+prefix_bytes=1048576
+ext4_bytes=$((super_bytes - prefix_bytes))
+ext4_blocks=$((ext4_bytes / 4096))
 mkdir -p out private/stock
 work=$(mktemp -d "$PWD/out/super-root.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-mkdir "$work/tree"
+mkdir "$work/tree" "$work/debs" "$work/bb"
 echo '075d4abd2817a5023ab0a82f5cb314c5ec0aa64a9c0b40fd3154ca3bfdae979f  out/downloads/ubuntu-base.tar.gz' | sha256sum -c -
+if [[ -f private/stock/wifi-fw/SHA256SUMS ]]; then
+    sha256sum -c --quiet private/stock/wifi-fw/SHA256SUMS
+    echo "OK private/stock/wifi-fw/SHA256SUMS"
+fi
+if [[ -f out/downloads/debs/SHA256SUMS ]]; then
+    sha256sum -c --quiet out/downloads/debs/SHA256SUMS
+    echo "OK out/downloads/debs/SHA256SUMS"
+fi
 python3 scripts/mobile-font.py > "$work/fonts.inc"
 aarch64-linux-gnu-gcc -Os -Wall -Wextra -Werror -static -s -DMOBILE_FBDEV -I"$work" \
     linux/mobile.c linux/mobile-fbdev.c linux/touch.c -lm -o "$work/mobile-fbdev"
 aarch64-linux-gnu-gcc -Os -Wall -Wextra -Werror -static -s -DUSB_DIAG_MAIN \
     linux/usb-diag.c -o "$work/usb-diag"
+
+# Unpack verified Ubuntu 22.04 arm64 debs (dropbear, wpasupplicant, iw, iproute2 + libs).
+unpack_deb() {
+    local deb="$1" dst="$2" sub
+    sub=$(mktemp -d "$work/deb.XXXXXX")
+    (cd "$sub" && ar x "$deb" && tar --numeric-owner -xf data.tar.* -C "$dst")
+}
+if [[ -d out/downloads/debs ]]; then
+    for deb in "$PWD"/out/downloads/debs/*.deb; do
+        [[ -f "$deb" ]] && unpack_deb "$deb" "$work/debs"
+    done
+fi
+if [[ -f out/downloads/busybox.deb ]]; then
+    unpack_deb "$PWD/out/downloads/busybox.deb" "$work/bb"
+fi
+
+ssh_pub="${XCOVER_SSH_PUBKEY:-$HOME/.ssh/id_ed25519.pub}"
 fakeroot bash -eu -c '
-    tar --numeric-owner -xpf out/downloads/ubuntu-base.tar.gz -C "$1/tree"
-    install -m755 linux/linux-init "$1/tree/usr/sbin/linux-init"
-    install -m755 "$1/mobile-fbdev" "$1/tree/usr/sbin/mobile-fbdev"
-    install -m755 "$1/usb-diag" "$1/tree/usr/sbin/usb-diag"
-    printf "target=super\ncapacity=%s\n" "$2" > "$1/tree/etc/xcover-rootfs"
+    work="$1" ext4_bytes="$2" ext4_blocks="$3" super_bytes="$4" prefix_bytes="$5" ssh_pub="$6"
+    tree="$work/tree"
+    tar --numeric-owner -xpf out/downloads/ubuntu-base.tar.gz -C "$tree"
+    if [[ -d "$work/debs" ]]; then
+        for d in bin sbin lib; do
+            if [[ -d "$work/debs/$d" && -L "$tree/$d" ]]; then
+                mkdir -p "$work/debs/usr/$d"
+                cp -a "$work/debs/$d"/. "$work/debs/usr/$d/"
+                rm -rf "$work/debs/$d"
+            fi
+        done
+        cp -a "$work/debs"/. "$tree/"
+    fi
+    if [[ -x "$work/bb/bin/busybox" ]]; then
+        install -m755 "$work/bb/bin/busybox" "$tree/bin/busybox"
+        mkdir -p "$tree/usr/local/bin" "$tree/usr/share/udhcpc"
+        for app in udhcpc ifconfig route ping dmesg vi nc wget ps top netstat; do
+            if [[ ! -e "$tree/bin/$app" && ! -e "$tree/usr/bin/$app" && ! -e "$tree/sbin/$app" && ! -e "$tree/usr/sbin/$app" ]]; then
+                ln -sf /bin/busybox "$tree/usr/local/bin/$app"
+            fi
+        done
+        cat > "$tree/usr/share/udhcpc/default.script" <<'"'"'EOF'"'"'
+#!/bin/sh
+case "$1" in
+    deconfig)
+        ip addr flush dev "$interface" 2>/dev/null || true
+        ;;
+    bound|renew)
+        ip addr flush dev "$interface" 2>/dev/null || true
+        ip addr add "$ip/${subnet:-24}" dev "$interface"
+        if [ -n "$router" ]; then
+            ip route replace default via "${router%% *}" dev "$interface"
+        fi
+        if [ -n "$dns" ]; then
+            : > /tmp/resolv.conf
+            for d in $dns; do
+                echo "nameserver $d" >> /tmp/resolv.conf
+            done
+        fi
+        ;;
+esac
+EOF
+        chmod 755 "$tree/usr/share/udhcpc/default.script"
+    fi
+    if [[ -d private/stock/wifi-fw/wifi ]]; then
+        mkdir -p "$tree/vendor/etc/wifi"
+        cp -a private/stock/wifi-fw/wifi/. "$tree/vendor/etc/wifi/"
+        chmod -R u=rwX,go=rX "$tree/vendor/etc/wifi"
+    fi
+    install -m755 linux/linux-init "$tree/usr/sbin/linux-init"
+    install -m755 "$work/mobile-fbdev" "$tree/usr/sbin/mobile-fbdev"
+    install -m755 "$work/usb-diag" "$tree/usr/sbin/usb-diag"
+    mkdir -p "$tree/usr/local/sbin" "$tree/root/.ssh" "$tree/etc/dropbear" "$tree/mnt/super" "$tree/dev/pts"
+    chmod 700 "$tree/root" "$tree/root/.ssh"
+    if [[ -f "$ssh_pub" ]]; then
+        install -m600 "$ssh_pub" "$tree/root/.ssh/authorized_keys"
+    fi
+    ln -sf /tmp/resolv.conf "$tree/etc/resolv.conf"
+    cat > "$tree/usr/local/sbin/wifi-up" <<'"'"'EOF'"'"'
+#!/bin/sh
+set -eu
+conf="${1:-/tmp/wpa_supplicant.conf}"
+ip link set wlan0 up
+wpa_supplicant -B -i wlan0 -c "$conf" -f /tmp/wpa.log
+exec udhcpc -i wlan0 -s /usr/share/udhcpc/default.script -n -q
+EOF
+    chmod 755 "$tree/usr/local/sbin/wifi-up"
+    printf "target=super\noffset=%s\ncapacity=%s\n" "$prefix_bytes" "$super_bytes" > "$tree/etc/xcover-rootfs"
     /usr/bin/mke2fs -q -F -t ext4 -b 4096 -L linux-root -O ^orphan_file,^metadata_csum_seed \
-        -E lazy_itable_init=0,lazy_journal_init=0 -d "$1/tree" "$1/super-root.ext4" "$3"
-' bash "$work" "$super_bytes" "$super_blocks"
-test "$(stat -c %s "$work/super-root.ext4")" -eq "$super_bytes"
+        -E lazy_itable_init=0,lazy_journal_init=0 -d "$tree" "$work/super-root.ext4" "$ext4_blocks"
+' bash "$work" "$ext4_bytes" "$ext4_blocks" "$super_bytes" "$prefix_bytes" "$ssh_pub"
+
+test "$(stat -c %s "$work/super-root.ext4")" -eq "$ext4_bytes"
 e2fsck -fn "$work/super-root.ext4"
-du -h "$work/super-root.ext4"
 raw_sha=$(sha256sum "$work/super-root.ext4" | awk '{ print $1 }')
-img2simg "$work/super-root.ext4" "$work/super-root.sparse.img"
-sparse_size=$(stat -c %s "$work/super-root.sparse.img")
-sparse_sha=$(sha256sum "$work/super-root.sparse.img" | awk '{ print $1 }')
-# Stream-decode Android sparse image in Python (no 6.19 GiB duplicate temp file).
-rt_sha=$(python3 - "$work/super-root.sparse.img" "$super_bytes" <<'PY'
-import hashlib, struct, sys
-path, expected = sys.argv[1], int(sys.argv[2])
-h = hashlib.sha256()
-total = 0
-with open(path, "rb") as f:
-    hdr = f.read(28)
-    magic, maj, min_, fhdr, chdr, blksz, total_blks, total_chunks, csum = struct.unpack("<IHHHHIIII", hdr)
-    assert magic == 0xED26FF3A and fhdr == 28 and chdr == 12, "bad sparse header"
-    assert blksz * total_blks == expected, f"bad expanded size {blksz * total_blks}"
-    zeros = b"\x00" * (1 << 20)
-    for _ in range(total_chunks):
-        ctype, _res, cblks, tsz = struct.unpack("<HHII", f.read(12))
-        out_len = cblks * blksz
-        if ctype == 0xCAC1:  # RAW
-            rem = tsz - 12
-            assert rem == out_len
-            while rem:
-                buf = f.read(min(rem, 1 << 20))
-                assert buf
-                h.update(buf)
-                rem -= len(buf)
-        elif ctype == 0xCAC2:  # FILL
-            pat = f.read(4)
-            blk = pat * (blksz // 4)
-            rem = cblks
-            chunk = blk * 64
-            while rem >= 64:
-                h.update(chunk)
-                rem -= 64
-            for _ in range(rem):
-                h.update(blk)
-        elif ctype == 0xCAC3:  # DONT_CARE
-            rem = out_len
-            while rem:
-                n = min(rem, len(zeros))
-                h.update(zeros[:n])
-                rem -= n
-        elif ctype == 0xCAC4:  # CRC32
-            f.read(4)
-        else:
-            raise AssertionError(f"unknown chunk {ctype:#x}")
-        total += out_len
-assert total == expected, f"decoded {total} != {expected}"
-print(h.hexdigest())
-PY
-)
-test "$rt_sha" = "$raw_sha"
-mv -fT "$work/super-root.sparse.img" private/stock/super-root.sparse.img
+img2simg "$work/super-root.ext4" "$work/super-root.img2simg"
+if [[ -f private/stock/super-root-1m.sparse.img && ! -f private/stock/super-root-1m.trial17.sparse.img ]]; then
+    cp -p private/stock/super-root-1m.sparse.img private/stock/super-root-1m.trial17.sparse.img
+fi
+python3 scripts/sparse-samsung.py "$work/super-root.img2simg" "$work/super-root-1m.sparse.img" \
+    "$work/super-extents.inc" "$ext4_bytes" "$prefix_bytes"
+sparse_size=$(stat -c %s "$work/super-root-1m.sparse.img")
+sparse_sha=$(sha256sum "$work/super-root-1m.sparse.img" | awk '{ print $1 }')
+mv -fT "$work/super-root-1m.sparse.img" private/stock/super-root-1m.sparse.img
+mv -fT "$work/super-extents.inc" out/super-extents.inc
 cat > out/super-rootfs.SHA256SUMS <<EOF
 raw_bytes=$super_bytes
+ext4_offset=$prefix_bytes
+ext4_bytes=$ext4_bytes
 raw_sha256=$raw_sha
 sparse_bytes=$sparse_size
 sparse_sha256=$sparse_sha

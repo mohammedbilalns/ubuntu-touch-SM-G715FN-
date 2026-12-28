@@ -31,8 +31,8 @@ Keep `acm.usb0` (`usb-diag` + `reboot-download`) as the **first** function along
 | Calibration / config HCF | `/vendor/etc/wifi/mx140/conf/leman_s620_univ/wlan/wlan.hcf` (or flat `/vendor/etc/wifi/mx140_wlan.hcf`) |
 | MAC address file | `/mnt/vendor/efs/wifi/.mac.info` (read-only if ever mounted; `CONFIG_SCSC_WLAN_ENABLE_MAC_RANDOMISATION=y` is enabled so `EFS` stays untouched during initial bring-up) |
 
-### Staging steps for `SUPER` (`sda25`, `~5.9 GiB` free)
-1. **Stock firmware staged offline.** The stock `vendor` logical partition in `private/stock/flash-staging/super.sparse.img` supplied the files under `private/stock/wifi-fw/wifi/`. All 106 files in the private checksum manifest were verified. The staged files include `mx140.bin`, `slsi_reg_database.bin`, `mx140_wlan.hcf`, and `platform.txt` (`leman_s620_g715fn_dualfem`).
-2. **Keep firmware private/ignored** (do not commit proprietary Samsung blobs to git) and install only into the next `SUPER` rootfs image under `/vendor/etc/wifi/`.
-3. **Add minimal userspace packages** (`iproute2`, `wpa_supplicant` or `iwd`, DHCP client, OpenSSH server) once USB NCM internet sharing or a rebuilt `SUPER` image is ready.
-4. **Verify `wlan0` safely** after bringing up `ip link set wlan0 up` and checking `dmesg` / `usb-diag` `NET=wlan0:up`.
+### Staging steps for `SUPER` (`sda25`, `~5.8 GiB` free) — **verified on hardware (Trial 24)**
+1. **Stock firmware staged privately and verified.** All 106 files under `private/stock/wifi-fw/wifi/` (kept ignored, never committed) are installed at `/vendor/etc/wifi/` in `SUPER` via [super-rootfs.sh](scripts/super-rootfs.sh).
+2. **Flat HCF fallback works natively.** `mx140_file_request_conf()` fell back to flat `/vendor/etc/wifi/mx140_wlan.hcf` cleanly; `ip link set wlan0 up` booted `mx140.bin`, received `SM_MSG_START_CFM`, loaded `slsi_reg_database.bin` (`252` countries), and enabled **2.4 GHz + 5 GHz HT/VHT** (`slsi_net_open: ifnum:1 r:0`, randomized MAC, `EFS` untouched).
+3. **Userspace tools installed:** `dropbear-bin` (key-only SSH on `:22`, host key in `/run/dropbear/`), `wpasupplicant`, `iw`, `iproute2`, `busybox-static` (`udhcpc`), `/usr/share/udhcpc/default.script`, and `/usr/local/sbin/wifi-up`.
+4. **Next verification:** Run `iw dev wlan0 scan` and connect with `wpa_supplicant` + `udhcpc` via `/usr/local/sbin/wifi-up /tmp/wpa_supplicant.conf`.

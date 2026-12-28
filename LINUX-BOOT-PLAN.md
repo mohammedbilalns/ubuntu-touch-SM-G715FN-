@@ -415,3 +415,14 @@ Trial 18 and restoration authorizations are spent.
   - `ping -c 4 10.15.19.82` from `10.15.19.100/24` succeeded with **0% packet loss (`4/4`, RTT `0.373 / 0.642 / 0.994 ms`)**, `10.15.19.82 REACHABLE`, and `RX: 13 packets / 908 B`, `0` errors, `0` dropped.
 
 Trials 20–23 authorizations are spent.
+
+### Twenty-fourth physical BOOT+SUPER trial — key-only SSH shell and native `wlan0` Wi-Fi up (2026-12-28)
+
+- **Transfer & boot:** Flashed `SUPER` (`private/stock/super-root-1m.sparse.img`, `110,036,580` B, `134` chunks: `26` `RAW`, `108` `DONT_CARE`, `1 MiB` prefix, `068a6325840f0d722052eb859ab378b93f26666955be0b02fb8e1f7829eabff8`) and `BOOT` (`cc5aa8733f753d2ec968d78d6b581b2794bf5405e73dc34db9d5bd4132f7c675`, `61,865,984` B, `26` extents + `devpts`) in one fresh Download Mode session with `--no-reboot` (`EXIT_CODE=0`). `CACHE`, `USERDATA`, `VBMETA`, `EFS`, and `PIT` remained untouched. `heimdall close-pc-screen --resume` exited `0`, and port `3-5` enumerated at `+27 s` as `0525:a4aa` (`/dev/ttyACM0` + `rndis_host`).
+- **Verified SSH + persistent `SUPER` shell:**
+  - `ping 10.15.19.82`: `2/2`, `0%` loss, `0.542 / 0.783 / 1.024 ms` RTT.
+  - `ssh root@10.15.19.82` (key-only `dropbear` on port `22`, ED25519 host key generated into RAM `/run/dropbear/`, `devpts` mounted at `/mnt/super/dev/pts`, password auth disabled) opened an interactive `root` shell on `4.14.357-Everline-AOSP aarch64` with `target=super`, `offset=1048576`, `capacity=6644826112`, `/proc/1/exe -> /usr/sbin/mobile-fbdev`.
+- **Verified native Wi-Fi (`wlan0`) firmware bring-up (no `EFS` mounted):**
+  - `ip link set wlan0 up` booted `mx140.bin`, loaded `mx140_wlan.hcf` (flat fallback) and `slsi_reg_database.bin` (`Regulatory Version: 1.8`, `252` countries), received `SM_MSG_START_CFM` (`service_id=1`), and reported `HW Version: 0xA480`, `Platform: 0x004E`, `BANDS SUPPORTED -> 2.4:'Y' 5:'Y'`, `HT/VHT SUPPORTED -> HT:'Y' VHT:'Y'`, and `slsi_net_open: ifnum:1 r:0` (randomized MAC; `EFS` untouched).
+
+Trial 24 authorization is spent.
