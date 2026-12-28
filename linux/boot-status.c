@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 // Read-only system status. Render only on the known XCover Pro fbdev layout.
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <stdint.h>
@@ -48,6 +49,16 @@ static void render(uint32_t *pixels)
     line(pixels, 1550, 3, 0xffffffff, "No partitions mounted");
 }
 
+static int read_mode(int fd, struct fb_var_screeninfo *v, size_t size)
+{
+    struct fb_fix_screeninfo fixed;
+    return ioctl(fd, FBIOGET_FSCREENINFO, &fixed) == 0 &&
+           ioctl(fd, FBIOGET_VSCREENINFO, v) == 0 &&
+           v->xres == WIDTH && v->yres == HEIGHT && v->bits_per_pixel == 32 &&
+           v->xres_virtual == WIDTH && v->yres_virtual >= HEIGHT && !v->xoffset &&
+           fixed.line_length == 4 * WIDTH && fixed.smem_len >= size;
+}
+
 int boot_status(int self_test)
 {
     size_t size = WIDTH * HEIGHT * sizeof(uint32_t);
@@ -61,20 +72,27 @@ int boot_status(int self_test)
         free(test);
         return lit > 10000 ? 0 : 1;
     }
-    struct fb_fix_screeninfo fixed;
     struct fb_var_screeninfo v;
     int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
-    if (fd < 0 || ioctl(fd, FBIOGET_FSCREENINFO, &fixed) ||
-        ioctl(fd, FBIOGET_VSCREENINFO, &v) || v.xres != WIDTH ||
-        v.yres != HEIGHT || v.bits_per_pixel != 32 || v.xoffset != 0 ||
-        fixed.line_length != 4 * WIDTH || fixed.smem_len < size)
+    if (fd < 0)
         return 1;
+    int failed = 1;
+    // Exynos DPU20 returns success without presenting in INIT or OFF.
+    // Its pan path also omits decon_set_par, so reapply the existing mode.
+    if (!read_mode(fd, &v, size) || ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK) < 0)
+        goto done;
+    v.yoffset = 0;
+    v.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
+    if (ioctl(fd, FBIOPUT_VSCREENINFO, &v) < 0 || !read_mode(fd, &v, size))
+        goto done;
     uint32_t *pixels = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (pixels == MAP_FAILED) return 1;
+    if (pixels == MAP_FAILED) goto done;
     render(pixels);
     v.yoffset = 0;
-    int failed = ioctl(fd, FBIOPAN_DISPLAY, &v) < 0;
+    v.activate = FB_ACTIVATE_NOW;
+    failed = ioctl(fd, FBIOPAN_DISPLAY, &v) < 0;
     munmap(pixels, size);
+done:
     close(fd);
     return failed;
 }

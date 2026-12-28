@@ -27,10 +27,12 @@ def verify_vm_kernel(kernel):
     needed = {"CONFIG_ARM64=y", "CONFIG_ARM64_4K_PAGES=y", "CONFIG_ARM64_VA_BITS=39",
               "CONFIG_BLK_DEV_INITRD=y", "CONFIG_BLK_DEV_RAM=y", "CONFIG_BLK_DEV_RAM_SIZE=8192",
               'CONFIG_INITRAMFS_SOURCE=""', "CONFIG_RD_GZIP=y", "CONFIG_DEVTMPFS=y",
-              "CONFIG_BINFMT_ELF=y", "CONFIG_PANIC_TIMEOUT=0"}
+              "CONFIG_BINFMT_ELF=y", "CONFIG_PANIC_TIMEOUT=0", "CONFIG_USB_CONFIGFS_ACM=y",
+              "CONFIG_USB_ACM=y", "CONFIG_CONFIGFS_FS=y"}
     if needed - shared:
         raise ValueError(f"kernel options differ: {sorted(needed - shared)}")
-    if b"CONFIG_ARCH_EXYNOS=y" in config or b"CONFIG_SERIAL_AMBA_PL011_CONSOLE=y" not in config:
+    if (b"CONFIG_ARCH_EXYNOS=y" in config or b"CONFIG_SERIAL_AMBA_PL011_CONSOLE=y" not in config
+            or b"CONFIG_USB_DUMMY_HCD=y" not in config):
         raise ValueError("expected a virtual platform kernel")
     print("PASS shared ARM64 page, initrd and executable settings", flush=True)
 
@@ -42,9 +44,10 @@ def run_guest(kernel, dtb=None, *, vendor=False, padded=None):
         profile += "-padded"
     if vendor:
         profile = "4.14-" + profile
+    level = 7 if vendor and dtb else 5  # Include the virtual host's cdc_acm probe.
     command = [QEMU, "-machine", "virt", *BASE, "-serial", "stdio",
                "-kernel", kernel,
-               "-initrd", ramdisk, "-append", "console=ttyAMA0 panic=0 loglevel=5"]
+               "-initrd", ramdisk, "-append", f"console=ttyAMA0 panic=0 loglevel={level}"]
     if dtb:
         command += ["-dtb", dtb]
     output = b""
@@ -86,7 +89,17 @@ def run_guest(kernel, dtb=None, *, vendor=False, padded=None):
     if dtb:
         success &= b"COMPACT_NO_DISPLAY" in output and b"UFS controller unseen" in output
         success &= b"xcover-vm#" not in output and b"COMPACT_RENDER_OK" not in output
+        if vendor:
+            # This is the dummy host's enumeration result, not just the gadget
+            # reporting a successful bind. It must survive an absent framebuffer.
+            success &= all(marker in output for marker in (
+                b"COMPACT_USB_BOUND", b"product=XCover Pro Linux PID 1", b"ttyACM0: USB ACM device",
+            ))
+            success &= b"COMPACT_USB_UNAVAILABLE" not in output
+        else:
+            success &= b"COMPACT_USB_UNAVAILABLE" in output and b"COMPACT_USB_BOUND" not in output
     else:
+        success &= b"COMPACT_USB_" not in output
         success &= all(mark in output for mark in (
             b"GUEST=ubuntu-22.04-aarch64", b"COMPACT_RENDER_OK", b"COMPACT_CONSOLE_CLOSED",
             b"sysfs /sys sysfs ro,", b"proc /proc proc", b"devtmpfs /dev devtmpfs",

@@ -1,0 +1,53 @@
+--- a/drivers/usb/core/hub.c
++++ b/drivers/usb/core/hub.c
+@@ -1748,7 +1748,7 @@
+ 	struct usb_host_interface *desc;
+ 	struct usb_device *hdev;
+ 	struct usb_hub *hub;
+-	struct usb_hcd *hcd;
++	struct usb_hcd *hcd __maybe_unused;
+ 
+ 	desc = intf->cur_altsetting;
+ 	hdev = interface_to_usbdev(intf);
+--- a/drivers/usb/core/config.c
++++ b/drivers/usb/core/config.c
+@@ -989,11 +989,13 @@
+ 		if (dev->quirks & USB_QUIRK_DELAY_INIT)
+ 			msleep(200);
+ 
++#ifdef CONFIG_PM
+ 		dev->do_remote_wakeup =
+ 			(desc->bmAttributes & USB_CONFIG_ATT_WAKEUP) ? 1 : 0;
+ 		if (dev->do_remote_wakeup == 1) {
+ 			device_init_wakeup(ddev, 1);
+ 		}
++#endif
+ 
+ 		result = usb_get_descriptor(dev, USB_DT_CONFIG, cfgno,
+ 		    bigbuffer, length);
+--- a/drivers/usb/gadget/configfs.c
++++ b/drivers/usb/gadget/configfs.c
+@@ -1,4 +1,5 @@
+ #include <linux/configfs.h>
++#include <linux/delay.h>
+ #include <linux/module.h>
+ #include <linux/slab.h>
+ #include <linux/device.h>
+@@ -219,7 +220,7 @@
+ 	*s_copy = str;
+ 	return 0;
+ }
+-#ifndef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
++#if defined(CONFIG_ARCH_EXYNOS) && !defined(CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE)
+ static int set_alt_serialnumber(struct gadget_strings *gs)
+ {
+ 	char *str;
+@@ -1627,7 +1628,7 @@
+ 			gs->strings[USB_GADGET_MANUFACTURER_IDX].s =
+ 				gs->manufacturer;
+ 			gs->strings[USB_GADGET_PRODUCT_IDX].s = gs->product;
+-#ifndef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
++#if defined(CONFIG_ARCH_EXYNOS) && !defined(CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE)
+ 			if (gs->serialnumber && !set_alt_serialnumber(gs))
+ 				pr_info("usb: serial number: %s\n",
+ 						gs->serialnumber);

@@ -2,18 +2,29 @@
 
 Build the [Linux-only port](LINUX-BOOT-PLAN.md) for `xcoverpro`. The intended normal boot path goes directly to an ARM64 Linux kernel and Linux initramfs. No OS menu, Android userspace, Halium container or Android fallback is required. Samsung firmware and boot image formats remain relevant to hardware compatibility.
 
-The target design does not authorize changing the phone. Keep all power, transition and storage safeguards below in force. There is no verified way to start the proposed image on this handset under these rules yet.
+The owner requested a physical Linux boot on the SM-G715FN. Allow one controlled normal start of the selected Linux image after the checks below. The request does not authorize unrelated partition writes, changes to verified boot or an uncontrolled reboot.
 
 ## Never power off the phone
 
-**Keep the phone powered on. Only reboot into Samsung Download Mode or a verified UEFI environment. Use ADB or Heimdall exclusively for these transitions.**
+**Keep the phone powered on. Use ADB or Heimdall for software transitions.** Permitted destinations are Samsung Download Mode, verified UEFI, the single planned Linux startup and its explicitly authorized stock rollback.
 
-This rule applies to agents, scripts, tests, troubleshooting instructions and recovery plans. Treat the power and volume buttons as unavailable.
+The power button is broken. Both volume buttons work. The owner has used them with USB to regain Download Mode from a frozen boot. Count this as an owner-operated recovery option. It does not demonstrate the ability to leave Download Mode or recover a written partition.
 
-- Never shut down, halt, power-cycle, pull the battery, drain the battery or use a hardware key combination. Keep stable power and a reliable USB data connection.
-- Never issue a plain reboot or target Android, recovery, bootloader, fastboot or any other mode. Do not use a shell reboot, Fastboot, Odin, a GUI or a hardware reset as a fallback.
-- Check for implicit reboots in installers, tool defaults, cleanup handlers and failure paths. Reject any operation whose final mode is unknown or outside the two allowed destinations.
+- Never shut down, halt, power-cycle, pull the battery or drain the battery. Keep stable power and a reliable USB data connection. Never require the power button.
+- Allow a normal boot only as the deliberate handoff to the selected Linux image after the device and restoration checks pass, or to return to verified stock after an aborted or failed trial. A normal restart of the current Android installation cannot launch a host file. Do not target recovery, bootloader or fastboot. Do not use a shell reboot, Fastboot, Odin, a GUI or a hardware reset as a fallback.
+- Check for implicit reboots in installers, tool defaults, cleanup handlers and failure paths. Reject unexpected reboots and operations with an unknown destination.
 - If neither approved tool can reach the requested mode safely, **leave the phone in its current state**. Report the current mode, the failed check and what remains unverified. Continue host-only work where possible.
+
+### One-time BOOT trial
+
+**The [second Linux BOOT trial and stock BOOT rollback](LINUX-BOOT-PLAN.md#second-physical-boot-trial) both reached Android Recovery.** Both authorizations and those for the [first trial](LINUX-BOOT-PLAN.md#physical-boot-trial) are spent. Do not repeat any transfer or restart under these authorizations.
+
+The owner verified the backup and accepted the permanent Knox and non-boot risks for one experimental compact Linux BOOT write and a stock BOOT restoration and restart on failure. Scope this to the verified SM-G715FN with G715FNXXSDFXA1. Do not treat this as standing authorization for future trials.
+
+- Verify the exact image and stock backup hashes, the same USB port and unique Samsung target. Stop for an identity mismatch, a lock blocking custom images or ambiguous transfer status.
+- Restrict any transfer to BOOT by name. Keep Heimdall size checks enabled. Do not write PIT, vbmeta, recovery, DTBO, userdata or any other partition. Never bypass a device refusal.
+- Use `--no-reboot` during a transfer. Separate the intended restart from the write and require confirmed transfer success before starting the uploaded image. Account for Heimdall session state. Never restart an incompletely written partition or trigger a restart for cleanup.
+- A failed Linux start may require the owner to regain Download Mode. Verify the target again before restoring the original BOOT. Verify stock startup over authorized ADB if available.
 
 ## Mode selection
 
@@ -23,14 +34,16 @@ Samsung Download Mode and UEFI are distinct. Being allowed to enter a mode does 
 | --- | --- |
 | Android with authorized USB ADB | After the checks below, use the serial-specific ADB command to request Download Mode. |
 | Already in Download Mode | Use `heimdall detect` to check connectivity. Skip the reboot if this is the requested mode. |
+| Linux startup requested | Verify how the selected image will be loaded and started, what indicates success and how to regain Download Mode if the loader rejects it or Linux hangs. Do not rely on Android ADB surviving the handoff. |
 | Verified custom UEFI | If UEFI is the goal, stay there. Follow only a documented ADB or Heimdall transition verified for this build. |
-| Unknown mode, ambiguous device, offline or unauthorized ADB | Stop device operations. Do not guess a command or retry blindly. |
+| Unauthorized USB ADB | When requested, allow one host reconnect for a single identified Samsung USB target. Wait for the owner to approve the Android prompt. Do not delete keys, revoke trust, or issue device commands before authorization. |
+| Unknown mode, ambiguous device or offline ADB | Stop device operations. Do not guess a command or retry blindly. |
 
 ### Before any transition
 
 1. Confirm that the task calls for a mode change. Building, inspecting sources and running tests never require rebooting the phone.
-2. Identify the exact model, firmware build, current mode and intended USB device. Check battery charge and USB stability. Do not depend on physical buttons to recover.
-3. Verify a button-free way to retain or regain control in the destination mode. If the plan depends on an unverified exit path, stay in the current mode.
+2. Identify the exact model, firmware build, current mode and intended USB device. Check battery charge and USB stability.
+3. Verify a way to retain or regain control in the destination mode without the power button. Include the owner's volume-button recovery option when applicable. Check the exit path separately. If it remains unknown, stay in the current mode.
 4. Check installed tool versions and command help. Confirm the destination and all side effects before execution.
 
 ### Android to Samsung Download Mode
@@ -68,7 +81,7 @@ Consult [resources.md](resources.md) and [the pinned kernel research](KERNEL-RES
 - Start with read-only inventory and host-side builds. Record model, firmware, kernel source revision, boot image format and storage layout before choosing a port.
 - Treat other Exynos 9611 devices as references only. Never flash another model's images or reuse its partition addresses.
 - Keep build, image packaging, validation and device operations separate. Default to a dry run. Never make a build, test or cleanup command change the phone's state.
-- A mode change does not authorize unlocking, wiping, flashing, repartitioning, changing verified boot or writing storage. Before destructive work, require explicit authorization, verified backups, matching stock firmware and a restoration plan compatible with the power rules.
+- A mode change does not authorize unlocking, wiping, flashing, repartitioning, changing verified boot or writing storage. Before destructive work, require explicit authorization, verified backups, matching stock firmware and a restoration plan compatible with the power rules. Account for the irreversible Samsung Knox warranty bit risk independently of backups.
 - Keep code modular. Isolate ADB and Heimdall calls behind a shared mode check. Accept only explicit destinations and reject missing or unknown values. Keep firmware, private keys, device identifiers and raw dumps out of version control.
 
 ## Verification and handoff

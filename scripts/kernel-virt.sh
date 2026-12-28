@@ -12,12 +12,17 @@ if [[ ! -d "$src" ]]; then
     # Start from the same patched source as the handset build. Keep VM changes separate.
     test -f out/obj/arch/arm64/boot/Image
     stage=$(mktemp -d "$PWD/out/virt-source.XXXXXX")
-    trap 'rm -rf -- "$stage"' EXIT
+    trap 'if [[ -d "$stage" ]]; then rm -r -- "$stage"; fi' EXIT
     cp -a --reflink=auto out/kernel/. "$stage"
     git -C "$stage" apply "$PWD/patches/qemu-4.14.patch"
     mv -T "$stage" "$src"
 fi
 git -C "$src" apply --reverse --check "$PWD/patches/qemu-4.14.patch"
+# Keep USB loopback build fixes confined to the disposable virt source tree.
+if git -C "$src" apply --check "$PWD/patches/qemu-usb.patch" 2>/dev/null; then
+    git -C "$src" apply "$PWD/patches/qemu-usb.patch"
+fi
+git -C "$src" apply --reverse --check "$PWD/patches/qemu-usb.patch"
 for file in init/initramfs.c init/main.c drivers/of/fdt.c arch/arm64/mm/init.c; do
     cmp "out/kernel/$file" "$src/$file"
 done

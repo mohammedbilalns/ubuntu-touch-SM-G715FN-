@@ -16,6 +16,21 @@ def run(*args):
     return subprocess.check_output(args, text=True)
 
 
+def matches_descriptor(image, fields):
+    length = int(fields["Image Size"].removesuffix(" bytes"))
+    require(length > 0 and fields["Hash Algorithm"] == "sha256", "hash layout")
+    if image.stat().st_size < length:
+        return False
+    digest = hashlib.sha256(bytes.fromhex(fields["Salt"]))
+    with image.open("rb") as stream:
+        while length:
+            chunk = stream.read(min(length, 1 << 20))
+            require(chunk, "truncated image")
+            digest.update(chunk)
+            length -= len(chunk)
+    return digest.hexdigest() == fields["Digest"]
+
+
 def inspect_initrd(merged, fields):
     # Static DT values may be replaced by the loader before kernel entry.
     cells = run("fdtget", "-t", "x", merged, "/chosen", "linux,initrd-start",
@@ -58,12 +73,15 @@ def main():
                 fields = dict(re.findall(r"^      ([A-Za-z ]+): +([^\n]+)", desc.split("    Hashtree descriptor:")[0], re.M))
                 part = fields["Partition Name"]
                 require(part in ("boot", "bootloader", "cm"), "unexpected partition")
-                data = (images / (part + ".img")).read_bytes()
-                length = int(fields["Image Size"].removesuffix(" bytes"))
-                require(0 < length <= len(data) and fields["Hash Algorithm"] == "sha256", "hash layout")
-                h = hashlib.sha256(bytes.fromhex(fields["Salt"]))
-                h.update(data[:length])
-                require(h.hexdigest() == fields["Digest"], f"{part} digest mismatch")
+                require(matches_descriptor(images / (part + ".img"), fields), f"{part} digest mismatch")
+                if part == "boot":
+                    report["matches_stock_boot_descriptor"] = {"stock": True}
+                    for name, path in (("full", out / "xcoverpro.host-only.img"),
+                                       ("compact", WORK / "compact.host-only.img")):
+                        if path.is_file():
+                            match = matches_descriptor(path, fields)
+                            report["matches_stock_boot_descriptor"][name] = match
+                            print(name, "matches signed stock boot descriptor:", match)
                 checked.append(part)
             require(sorted(checked) == ["boot", "bootloader", "cm"], "incomplete descriptors")
             report["direct_hashes"] = checked

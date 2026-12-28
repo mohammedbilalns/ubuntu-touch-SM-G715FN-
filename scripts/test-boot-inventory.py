@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Use synthetic devices and fake subprocesses only."""
+import gzip
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -8,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import boot_inventory as probe
+import check_handset as handset
 
 ROW = "TEST123 device usb:1-1 product:xcoverproxx model:SM_G715FN device:xcoverpro transport_id:1\n"
 HEADER = "List of devices attached\n"
@@ -71,6 +74,19 @@ class Tests(unittest.TestCase):
                 run.assert_called_once_with(["adb", "devices", "-l"], capture_output=True, timeout=10)
 
     @patch("boot_inventory.subprocess.run")
+    def test_usb_failures_stop_with_redacted_reason(self, run):
+        for state, reason in [("unauthorized", "unauthorized"), ("offline", "offline"),
+                              ("no permissions", "USB permissions"), ("unknown", "unexpected mode")]:
+            with self.subTest(state=state):
+                run.reset_mock()
+                row = ROW.replace(" device ", f" {state} ")
+                run.return_value = subprocess.CompletedProcess([], 0, (HEADER + row).encode())
+                with self.assertRaisesRegex(ValueError, reason) as failure:
+                    probe.inventory()
+                self.assertNotIn("TEST123", str(failure.exception))
+                run.assert_called_once_with(["adb", "devices", "-l"], capture_output=True, timeout=10)
+
+    @patch("boot_inventory.subprocess.run")
     def test_wrong_build_and_timeout(self, run):
         run.side_effect = [response(["adb", "devices", "-l"]),
                            *(subprocess.CompletedProcess([], 0, v.encode()) for v in probe.IDENTITY.values()),
@@ -87,6 +103,54 @@ class Tests(unittest.TestCase):
     def test_changed_target(self):
         with self.assertRaises(ValueError):
             probe.android_for_reading(HEADER + ROW, expected="OTHER")
+
+
+class StreamTests(unittest.TestCase):
+    def setUp(self):
+        self.image = b"test image"
+        self.plain = b"test archive"
+        self.archive = gzip.compress(self.plain)
+        self.digest = b"1" * 64
+        self.listing = (HEADER + ROW).encode()
+        self.state = {"build": probe.BUILD, "charge": 80, "ro.hardware": "exynos9611",
+                      "ro.boot.boot_devices": "13520000.ufs", "ro.boot.revision": "4",
+                      "ro.boot.dtbo_idx": "2"}
+        self.commands = ["adb", "-s", "TEST123", "shell", "-T", "-e", "none", "/system/bin/toybox"]
+
+    def check(self):
+        with patch.object(handset, "inventory", return_value=self.state), patch("builtins.print"):
+            handset.stream_checks(self.image, self.archive, self.digest)
+
+    @patch("check_handset.adb")
+    @patch("check_handset.subprocess.run")
+    def test_stdin_only(self, run, adb):
+        adb.side_effect = [self.listing, self.digest, self.listing, self.listing, self.listing]
+        run.side_effect = [
+            subprocess.CompletedProcess([], 0, hashlib.sha256(self.image).hexdigest().encode(), b""),
+            subprocess.CompletedProcess([], 0, self.plain, b""),
+        ]
+        self.check()
+        self.assertEqual([request.args[0] for request in run.call_args_list],
+                         [self.commands + ["sha256sum"], self.commands + ["gunzip", "-c"]])
+        self.assertEqual([request.kwargs["input"] for request in run.call_args_list],
+                         [self.image, self.archive])
+
+    @patch("check_handset.adb")
+    @patch("check_handset.subprocess.run")
+    def test_target_change_prevents_stream(self, run, adb):
+        adb.side_effect = [self.listing, self.digest, self.listing.replace(b"TEST123", b"OTHER")]
+        with self.assertRaises(ValueError):
+            self.check()
+        run.assert_not_called()
+
+    @patch("check_handset.adb")
+    @patch("check_handset.subprocess.run")
+    def test_corruption_stops_before_second_stream(self, run, adb):
+        adb.side_effect = [self.listing, self.digest, self.listing]
+        run.return_value = subprocess.CompletedProcess([], 0, b"wrong", b"")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.check()
+        self.assertEqual(run.call_count, 1)
 
 
 if __name__ == "__main__":

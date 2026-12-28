@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0
-// Early diagnostics only. No disk operations or USB control.
+// Early diagnostics only. No disk operations or physical shell.
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -34,16 +36,116 @@ static _Noreturn void hold(const char *message)
     }
 }
 
-static int virt_machine(void)
+static int dt_matches(const char *path, const char *expected)
 {
-    const char expected[] = "linux,dummy-virt";
-    char buf[sizeof expected + 1];
-    int fd = open("/proc/device-tree/compatible", O_RDONLY | O_CLOEXEC);
+    char buf[128];
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return 0;
     ssize_t n = read(fd, buf, sizeof buf);
     close(fd);
-    return n == sizeof expected && memcmp(buf, expected, sizeof expected) == 0;
+    return n == (ssize_t)strlen(expected) + 1 && !memcmp(buf, expected, n);
+}
+
+static int log_usb_error(const char *step)
+{
+    int err = errno;
+    char msg[192];
+    snprintf(msg, sizeof msg, "USB_ERR %s: %s (%d)", step, strerror(err), err);
+    log_status(msg);
+    return -1;
+}
+
+static void log_available_udcs(void)
+{
+    DIR *dir = opendir("/sys/class/udc");
+    if (!dir) {
+        log_usb_error("opendir /sys/class/udc");
+        return;
+    }
+    char msg[192] = "USB_UDCS:";
+    size_t used = strlen(msg);
+    int found = 0;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.')
+            continue;
+        size_t need = strlen(ent->d_name) + 1;
+        if (used + need >= sizeof msg)
+            break;
+        msg[used++] = ' ';
+        memcpy(msg + used, ent->d_name, need - 1);
+        used += need - 1;
+        msg[used] = '\0';
+        found = 1;
+    }
+    closedir(dir);
+    if (!found)
+        snprintf(msg, sizeof msg, "USB_UDCS: none");
+    log_status(msg);
+}
+
+static int set_attribute(const char *path, const char *value)
+{
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0)
+        return log_usb_error(path);
+    size_t len = strlen(value);
+    ssize_t written = write(fd, value, len);
+    int err = errno;
+    close(fd);
+    if (written != (ssize_t)len) {
+        errno = written < 0 ? err : EIO;
+        return log_usb_error(path);
+    }
+    return 0;
+}
+
+// Advertise the standard Linux CDC ACM gadget. No input handler, disk or shell.
+// Run in a child so a stalled controller cannot block the framebuffer attempt.
+static int usb_indicator(const char *controller)
+{
+    if (mkdir("/config", 0700))
+        return log_usb_error("mkdir /config");
+    if (mount("configfs", "/config", "configfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL))
+        return log_usb_error("mount configfs");
+    if (mkdir("/config/usb_gadget/status", 0700) || chdir("/config/usb_gadget/status"))
+        return log_usb_error("gadget dir");
+    // Match drivers/usb/gadget/legacy/serial.c in CDC ACM mode.
+    if (set_attribute("idVendor", "0x0525") || set_attribute("idProduct", "0xa4a7") ||
+        set_attribute("bDeviceClass", "2"))
+        return -1;
+    if (mkdir("strings/0x409", 0700))
+        return log_usb_error("mkdir strings/0x409");
+    if (set_attribute("strings/0x409/manufacturer", "Linux") ||
+        set_attribute("strings/0x409/product", "XCover Pro Linux PID 1"))
+        return -1;
+    if (mkdir("configs/c.1", 0700) || set_attribute("configs/c.1/MaxPower", "500"))
+        return errno ? log_usb_error("configs/c.1") : -1;
+    if (mkdir("functions/acm.usb0", 0700))
+        return log_usb_error("mkdir functions/acm.usb0");
+    if (symlink("/config/usb_gadget/status/functions/acm.usb0", "configs/c.1/acm.usb0"))
+        return log_usb_error("symlink acm.usb0");
+    char path[128];
+    snprintf(path, sizeof path, "/sys/class/udc/%s", controller);
+    for (int i = 0; i < 10; i++) {
+        if (access(path, F_OK) == 0)
+            return set_attribute("UDC", controller);
+        sleep(1);
+    }
+    log_available_udcs();
+    return -1;
+}
+
+static void start_indicator(const char *controller)
+{
+    pid_t child = fork();
+    if (child < 0) {
+        log_status("COMPACT_USB_UNAVAILABLE");
+    } else if (child == 0) {
+        log_status(usb_indicator(controller) == 0 ? "COMPACT_USB_BOUND" : "COMPACT_USB_UNAVAILABLE");
+        _exit(0);
+    }
 }
 
 static _Noreturn void vm_console(void)
@@ -83,8 +185,13 @@ int main(void)
         mount("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_RDONLY, NULL))
         hold("COMPACT_FAILED virtual mounts");
     log_status("COMPACT_READY PID=1");
-    if (virt_machine())
+    const char *compatible = "/proc/device-tree/compatible";
+    if (dt_matches(compatible, "linux,dummy-virt"))
         vm_console();
+    if (dt_matches(compatible, "test,headless"))
+        start_indicator("dummy_udc.0");
+    else if (dt_matches("/proc/device-tree/model", "Samsung XCOVERPRO EUR OPEN REV02 based on Exynos9611"))
+        start_indicator("13200000.dwc3");
 
     // Observe the UFS controller only. Do not open, mount or repair block devices.
     const char *ufs = "/sys/devices/platform/13520000.ufs";
@@ -94,5 +201,11 @@ int main(void)
         sleep(1);
     }
     log_status(access(ufs, F_OK) == 0 ? "UFS controller present" : "UFS controller unseen");
-    hold(boot_status(0) == 0 ? "COMPACT_DISPLAY_READY" : "COMPACT_NO_DISPLAY");
+    errno = 0;
+    int disp = boot_status(0);
+    if (disp == 0)
+        hold("COMPACT_DISPLAY_READY");
+    char msg[96];
+    snprintf(msg, sizeof msg, "COMPACT_NO_DISPLAY rc=%d errno=%d", disp, errno);
+    hold(msg);
 }

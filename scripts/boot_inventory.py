@@ -26,6 +26,8 @@ FILES = {
     "watchdog1": "/sys/class/watchdog/watchdog1/state",
 }
 BOOT_PROPERTIES = {
+    "ro.hardware": {"exynos9611", "exynos9610"},
+    "ro.boot.hardware": {"exynos9611", "exynos9610"},
     "ro.boot.boot_devices": {"13520000.ufs"},
     "ro.boot.dtbo_idx": {"2"},
     "ro.boot.revision": {"4"},
@@ -64,8 +66,8 @@ def inspect_arguments(data):
     return facts
 
 
-def inventory(*, properties_only=False):
-    phone = android_for_reading(adb("devices", "-l").decode())
+def inventory(*, properties_only=False, expected_serial=None):
+    phone = android_for_reading(adb("devices", "-l").decode(), expected=expected_serial)
     shell = ("-s", phone.serial, "shell", "-T", "-n")
     for prop, expected in IDENTITY.items():
         if adb(*shell, "getprop", prop).decode().strip() != expected:
