@@ -81,7 +81,7 @@ Complete these **in order** before requesting authorization for any non-`BOOT` w
      - `sda32:userdata:55998152704`
    - `MemTotal: 3,637,160 kB`, `FB0=1080x2340 virt=1080x4680 bpp=32 line=4320 smem=20217600 rgb=16/8,8/8,0/8` (physically ABGR `r=0, g=8, b=16`).
    - `POWER` (`battery` Charging, `sm5713-*`) and `NET` (`wlan0`/`wlan1`/`p2p0`/`wifi-aware0`, `rmnet0`–`rmnet7`, `umts_dm0`) registered.
-   - **Next gate for `CACHE` (`sda28`):** Build a `BOOT`-only `mobile-diag` probe that checks `PARTNAME=cache` read-only against `out/cache-root.ext4`'s SHA-256 (falling back to RAM on mismatch), verify in QEMU, then request explicit one-time authorization to flash `CACHE` (`209,715,200` B, restorable via `cache.sparse.img` from pinned CSC TAR).
+   - **Lesson from Trial 11 (`CACHE`):** Flashing `CACHE` (`sda28`) via Download Mode triggered Samsung's post-flash boot into Android Recovery (stock `cache.img` contains `/recovery/command` with `--data_resizing` / `--delete_apn_changes`). Restoring stock `CACHE` + Trial 10 `BOOT` and running one normal `adb reboot` after Recovery finished recovered Trial 10 cleanly in +28.3 s. **Do not use `CACHE` for Linux rootfs on this bootloader — target `SUPER` (`sda25`, `6,644,826,112` B) instead.**
 2. **Validate the rootfs image on host QEMU** using `scripts/vm.sh`-style isolated tests:
    - Exact target byte capacity (e.g., `<= 209,715,200` B for `CACHE` or `<= 6,644,826,112` B for `SUPER`).
    - Exact target `PARTUUID`, read-only ext4, digest verification pass, and `missing` / `corrupt` negative controls staying in RAM.

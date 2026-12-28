@@ -162,6 +162,7 @@ close_fb:
 
 #ifdef MOBILE_FBDEV_PID1
 #include "usb-diag.h"
+#include "cache-probe.h"
 #include <dirent.h>
 #include <signal.h>
 #include <stdio.h>
@@ -291,6 +292,15 @@ int mobile_fbdev_pid1_run(void (*render_cb)(void),
         start_usb_diag("dummy_udc.0");
     else if (handset)
         start_usb_diag("13200000.dwc3");
+#ifdef CACHE_ROOT_SHA256
+    if (handset) {
+        char cache_msg[128];
+        cache_probe_mount_ro(CACHE_ROOT_SHA256, 209715200ULL, cache_msg, sizeof cache_msg);
+        char log_line[160];
+        snprintf(log_line, sizeof log_line, "CACHE_PROBE %s", cache_msg);
+        log_status(log_line);
+    }
+#endif
     for (int i = 0; i < 15; ++i) {
         if (access("/dev/fb0", F_OK) == 0)
             break;

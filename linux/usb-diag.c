@@ -296,6 +296,7 @@ int usb_diag_write_report(int fd)
     emit_power_supplies(fd);
     emit_net_interfaces(fd);
     emit_ufs_parts(fd);
+    emit_file_line(fd, "CACHE_STATUS", "/cache.status");
     emit_multiline_bounded(fd, "MOUNT", "/proc/self/mounts", 16);
     emit_multiline_bounded(fd, "BOOTLOG", "/boot.log", 24);
     dprintf(fd, "END_DIAG\n");

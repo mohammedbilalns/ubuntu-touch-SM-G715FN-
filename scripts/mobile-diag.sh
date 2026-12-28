@@ -7,9 +7,17 @@ work=$(mktemp -d "$PWD/out/mobile-diag.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/tree"/{dev,proc,sys}
 python3 scripts/mobile-font.py > "$work/fonts.inc"
+cache_sha=""
+if [[ -f out/cache-root.ext4 ]]; then
+    cache_sha=$(sha256sum out/cache-root.ext4 | awk '{ print $1 }')
+fi
+extra_flags=()
+if [[ -n "$cache_sha" ]]; then
+    extra_flags+=(-DCACHE_ROOT_SHA256="\"$cache_sha\"")
+fi
 aarch64-linux-gnu-gcc -Os -Wall -Wextra -Werror -static -s \
-    -DMOBILE_FBDEV -DMOBILE_FBDEV_PID1 -I"$work" \
-    linux/mobile.c linux/mobile-fbdev.c linux/touch.c linux/usb-diag.c -lm \
+    -DMOBILE_FBDEV -DMOBILE_FBDEV_PID1 "${extra_flags[@]}" -I"$work" \
+    linux/mobile.c linux/mobile-fbdev.c linux/touch.c linux/usb-diag.c linux/cache-probe.c -lm \
     -o "$work/tree/init"
 (
     cd "$work/tree"

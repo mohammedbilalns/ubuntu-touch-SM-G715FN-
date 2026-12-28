@@ -339,4 +339,16 @@ Trial 9 authorizations are spent.
   - `sda32:userdata:55998152704` (`~52.15 GiB`)
 - `battery` `Charging`, `88%`, `4105000` uV, `348` (34.8°C).
 
-Trial 10 authorizations are spent. The phone remains running Trial 10 in RAM on USB power with no internal partitions mounted.
+Trial 10 authorizations are spent.
+
+### Eleventh physical trial — `CACHE` flash triggered Samsung post-flash recovery; clean rollback to Trial 10 (2026-12-28)
+
+- **Transfer:** Returned via button-free `--reboot-download`. Flashed `private/stock/trial-cache-11/mobile-diag.host-only.img` (`f542d8698cdb00e27393eff2f85df0d3c8998b7dc8a8039ff09d7858e52de082`, `BOOT`) and `private/stock/trial-cache-11/cache-root.sparse.img` (`81,658,068` B sparse → exact `209,715,200` B raw `ext4`, SHA-256 `785598c2…`, `CACHE`) in one fresh session with `--no-reboot` (`EXIT_CODE=0`, 18 s). `SUPER`, `USERDATA`, `METADATA`, `DTBO`, `RECOVERY`, `VBMETA`, and `PIT` were untouched.
+- **Result:** After `close-pc-screen --resume`, the phone entered **Android Recovery** (never enumerating `0525:a4a7`) and displayed `failed to save locale to /cache/recovery/last_locale No such file or directory`. Offline read-only inspection (`debugfs`) of stock `private/stock/flash-staging/cache.img` showed `/recovery/command` containing `--data_resizing` and `--delete_apn_changes`. Samsung's Download Mode sets a post-flash recovery boot when `CACHE` is flashed.
+- **Clean rollback (zero buttons, zero wipes):**
+  - `adb reboot download` from Recovery entered Download Mode in +7 s.
+  - Restored stock `private/stock/flash-staging/cache.sparse.img` (`65,684` B) + Trial 10 `BOOT` (`2310e67f…`) in one fresh session (`EXIT_CODE=0`).
+  - Recovery booted once at +29.4 s, ran `Resizing data...` cleanly with no error code, and a single normal `adb reboot` returned **straight to Trial 10 Linux PID 1 (`0525:a4a7`, `/dev/ttyACM0`) at +28.3 s**.
+- **Takeaway for persistent UFS:** Leave `CACHE` (`sda28`) alone on Samsung stock bootloaders; target `SUPER` (`sda25`, `6,644,826,112` B) for the persistent Linux-only rootfs (see [UFS-ROOTFS-PLAN.md](UFS-ROOTFS-PLAN.md)).
+
+Trial 11 authorizations are spent. The phone is running Trial 10 (`2310e67f…`) in RAM on USB power with stock `CACHE` restored and no internal partitions mounted.
