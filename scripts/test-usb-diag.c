@@ -47,6 +47,8 @@ int main(void)
     assert(strstr(buf, "ERR reboot-download refused (not SM-G715FN)\n") != NULL);
     assert(strstr(buf, "ERR set-time refused (not SM-G715FN)\n") != NULL);
     assert(strstr(buf, "UFS_PART=") != NULL);
+    assert(strstr(buf, "PID1_EXE=") != NULL);
+    assert(strstr(buf, "PID1_ROOTFS=") != NULL);
     assert(strstr(buf, "BEGIN_DIAG v1\n") != NULL);
     assert(strstr(buf, "KERNEL=") != NULL);
     assert(strstr(buf, "CMDLINE=") != NULL);

@@ -297,17 +297,41 @@ int mobile_fbdev_pid1_run(void (*render_cb)(void),
 #endif
 #ifdef SUPER_EXTENTS_INC
     if (handset) {
-        // Verify written RAW extents (~81 MiB, ~1-2 s) in a non-blocking child.
-        pid_t p = fork();
-        if (p == 0) {
-            char msg[128], log_line[160];
-            ufs_probe_mount_ro_extents("super", "/mnt/super", "/super.status",
-                                       6644826112ULL, 1048576ULL,
-                                       SUPER_EXTENTS, SUPER_EXTENT_COUNT,
-                                       msg, sizeof msg);
-            snprintf(log_line, sizeof log_line, "SUPER_PROBE %s", msg);
-            log_status(log_line);
-            _exit(0);
+        // Verify written RAW extents (~81 MiB, ~1-2 s). On verified read-only mount,
+        // switch PID 1's root into /mnt/super and exec /usr/sbin/mobile-fbdev directly
+        // from persistent UFS while the USB diag child stays alive for reboot-download.
+        char msg[128], log_line[160];
+        int ok = ufs_probe_mount_ro_extents("super", "/mnt/super", "/super.status",
+                                            6644826112ULL, 1048576ULL,
+                                            SUPER_EXTENTS, SUPER_EXTENT_COUNT,
+                                            msg, sizeof msg);
+        snprintf(log_line, sizeof log_line, "SUPER_PROBE %s", msg);
+        log_status(log_line);
+        if (ok == 0) {
+            for (int i = 0; i < 15; ++i) {
+                if (access("/dev/fb0", F_OK) == 0)
+                    break;
+                sleep(1);
+            }
+            // Mount fresh virtual filesystems for the new root so the RAM usb-diag
+            // child keeps working uninterrupted on /dev, /proc, /sys, /config.
+            if (mount("devtmpfs", "/mnt/super/dev", "devtmpfs", MS_NOSUID, NULL) == 0 &&
+                mount("proc", "/mnt/super/proc", "proc", MS_NOSUID | MS_NODEV, NULL) == 0 &&
+                mount("sysfs", "/mnt/super/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_RDONLY, NULL) == 0) {
+                (void)mount("tmpfs", "/mnt/super/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=16m");
+                (void)mount("tmpfs", "/mnt/super/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777,size=64m");
+                if (chroot("/mnt/super") == 0 && chdir("/") == 0) {
+                    char *args[] = { "/usr/sbin/mobile-fbdev", "Ubuntu 22.04.5 LTS (SUPER)", NULL };
+                    execv(args[0], args);
+                }
+                char fail[96];
+                snprintf(fail, sizeof fail, "SUPER_EXEC_FAILED errno=%d", errno);
+                log_status(fail);
+            } else {
+                char fail[96];
+                snprintf(fail, sizeof fail, "SUPER_VMOUNTS_FAILED errno=%d", errno);
+                log_status(fail);
+            }
         }
     }
 #elif defined(SUPER_ROOT_SHA256)

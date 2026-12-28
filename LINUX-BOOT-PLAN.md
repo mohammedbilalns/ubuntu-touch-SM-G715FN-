@@ -369,4 +369,18 @@ Trial 11 authorizations are spent.
   - All 24 written `RAW` extents (`80.99 MiB`) passed SHA-256 verification under `BLKROSET=1`, bound via `/dev/loop0` (`lo_offset=1048576`, `LO_FLAGS_READ_ONLY`), and confirmed both `/mnt/super/usr/sbin/mobile-fbdev` and `/mnt/super/usr/sbin/usb-diag` are executable.
 - `CACHE`, `USERDATA`, `METADATA`, `DTBO`, `RECOVERY`, `VBMETA`, and `PIT` remain **untouched**. Logs are in ignored `private/stock/trial-super-12/` through `private/stock/trial-super-16/`.
 
-Trial 12–16 authorizations are spent. The phone is running Trial 16 (`7e3e38f2…`) on USB power with the verified 6.19 GiB `SUPER` Linux-only rootfs mounted read-only at `/mnt/super`.
+Trial 12–16 authorizations are spent.
+
+### Seventeenth physical BOOT trial — PID 1 executing directly from `SUPER` (`sda25`) (2026-12-28)
+
+- **Transfer & boot:** Returned via button-free `--reboot-download`. Flashed `BOOT` only (`private/stock/trial-super-17/mobile-diag.host-only.img`, `244b6f39d8fec6a196b7dbef0c47e8ff93c9900ab1e90212d5c3a260a4e1e186`, `61,865,984` B, `462,578`-byte initramfs) with `--no-reboot` (`EXIT_CODE=0`); `SUPER` (`711b0891…`) remained untouched on `sda25`. `heimdall close-pc-screen --resume` exited `0`, and port `3-5` enumerated as `0525:a4a7` (`/dev/ttyACM0`) at +28.3 s. Logs are in ignored `private/stock/trial-super-17/`.
+- **Verified pivot into persistent internal UFS (`diag` + screen confirmation):**
+  - `SUPER_STATUS=verified-ro(sda25)`
+  - `PID1_EXE=/mnt/super/usr/sbin/mobile-fbdev`
+  - `PID1_ROOTFS=target=super offset=1048576 capacity=6644826112`
+  - `MOUNT=/dev/loop0 /mnt/super ext4 ro,nosuid,nodev,relatime,norecovery 0 0` plus fresh virtual mounts at `/mnt/super/{dev,proc,sys,run,tmp}` (`sysfs ro`, `run` `16 MiB` `tmpfs`, `tmp` `64 MiB` `tmpfs`).
+  - `BOOTLOG`: `MOBILE_READY PID=1` → `MOBILE_USB_BOUND` → `MOBILE_DIAG_SERVING` → `SUPER_PROBE verified-ro(sda25)`.
+  - The RAM `usb-diag` child stayed alive on its original root so `diag` and button-free `reboot-download` remain available uninterrupted.
+  - The owner confirmed the **System** screen displays **`Ubuntu 22.04.5 LTS (SUPER)`**.
+
+Trial 17 authorizations are spent. The phone is running Trial 17 (`244b6f39…`) on USB power with PID 1 executing directly from the verified read-only `6.19 GiB` `SUPER` (`sda25`) rootfs. `CACHE`, `USERDATA`, `METADATA`, `DTBO`, `RECOVERY`, `VBMETA`, and `PIT` remain untouched.

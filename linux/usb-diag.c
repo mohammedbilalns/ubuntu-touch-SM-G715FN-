@@ -322,6 +322,29 @@ static void emit_multiline_bounded(int out, const char *key, const char *path, i
 
 static int is_xcoverpro_handset(void);
 
+static void emit_pid1_root_info(int out)
+{
+    char linkbuf[256];
+    ssize_t n = readlink("/proc/1/exe", linkbuf, sizeof linkbuf - 1);
+    if (n > 0) {
+        linkbuf[n] = '\0';
+        dprintf(out, "PID1_EXE=%s\n", linkbuf);
+    } else {
+        dprintf(out, "PID1_EXE=unavailable(%d)\n", errno);
+    }
+    char marker[256];
+    int m = read_text_file("/proc/1/root/etc/xcover-rootfs", marker, sizeof marker);
+    if (m > 0) {
+        for (int i = 0; i < m; ++i)
+            if (marker[i] == '\n' || marker[i] == '\r')
+                marker[i] = ' ';
+        sanitize_line(marker, (size_t)m);
+        dprintf(out, "PID1_ROOTFS=%s\n", marker);
+    } else {
+        dprintf(out, "PID1_ROOTFS=ram\n");
+    }
+}
+
 int usb_diag_write_report(int fd)
 {
     if (fd < 0)
@@ -344,6 +367,7 @@ int usb_diag_write_report(int fd)
     emit_net_interfaces(fd);
     emit_ufs_parts(fd);
     emit_file_line(fd, "SUPER_STATUS", "/super.status");
+    emit_pid1_root_info(fd);
     if (is_xcoverpro_handset())
         emit_super_head(fd);
     emit_file_line(fd, "CACHE_STATUS", "/cache.status");
