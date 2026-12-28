@@ -436,3 +436,14 @@ Trials 20–23 authorizations are spent.
     - Modem: `/dev/radio0`, `/dev/umts_{boot0,cass,csd,dm0,ipc0,ipc1,ramdump0,rfs0,router}`, plus `umts_dm0` and `rmnet0`–`rmnet7` (all `DOWN`, untouched).
 
 Trial 24 authorization is spent.
+
+### Twenty-fifth physical BOOT trial — writable `1 GiB` RAM `overlayfs` + auto `PATH` + live `apt` (2026-12-28)
+
+- **Transfer & boot:** Flashed `BOOT` only (`226e695549198788bcc2b2da1291c200293ac721959c1ba80f1a34355260a8c1`, `61,865,984` B) with `--no-reboot` (`EXIT_CODE=0`); `SUPER` (`068a6325…`), `CACHE`, `USERDATA`, `VBMETA`, `EFS`, and `PIT` remained untouched. `heimdall close-pc-screen --resume` exited `0`, and port `3-5` enumerated at `+27 s` as `0525:a4aa` (`rndis0` `2/2`, `0.683 ms` min RTT).
+- **Verified live over SSH:**
+  - Zero `lastlog` read-only warning on login.
+  - `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` automatically resolved `/usr/sbin/iw`, `/usr/sbin/wpa_supplicant`, and `/usr/sbin/ip`.
+  - `df -h /` reported `overlay 1.0G 40K 1.0G 1% /`; `touch /root/rw-ok` and `rm /root/rw-ok` succeeded while physical `sda25` remained mounted read-only.
+  - `apt update` downloaded all four `ports.ubuntu.com` `jammy` `InRelease` files directly over native Wi-Fi (requiring `--sync-time` so the phone's RAM clock matches UTC before `apt` validates release dates).
+
+Trial 25 authorization is spent.
