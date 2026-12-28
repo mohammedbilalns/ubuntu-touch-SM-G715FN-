@@ -1,0 +1,55 @@
+#!/bin/sh
+# Safety-hardened Halium initrd panic/debug handler for SM-G715FN (broken power button).
+# Never calls reboot -f; keeps USB RNDIS (qmult=2) + ACM (reboot-download) alive.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+GADGET_DIR=/config/usb_gadget
+LOCAL_IP=10.15.19.82
+EXPLICIT_BUSYBOX=/bin/busybox
+write() { printf '%s' "$2" >"$1" 2>/dev/null || true; }
+
+mkdir -p /config
+mount -t configfs none /config 2>/dev/null || true
+if [ -d "$GADGET_DIR" ]; then
+    G="$GADGET_DIR/xcover-halium"
+    mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409" "$G/functions/acm.usb0" "$G/functions/rndis.usb0"
+    write "$G/idVendor" "0x0525"
+    write "$G/idProduct" "0xa4aa"
+    write "$G/bDeviceClass" "0xef"
+    write "$G/bDeviceSubClass" "0x02"
+    write "$G/bDeviceProtocol" "0x01"
+    write "$G/strings/0x409/manufacturer" "Halium"
+    write "$G/strings/0x409/product" "XCover Pro Halium Debug"
+    write "$G/configs/c.1/strings/0x409/configuration" "acm+rndis"
+    # SM-G715FN Exynos 4.14 TX deadlock fix: write qmult=2 before symlinking.
+    write "$G/functions/rndis.usb0/qmult" "2"
+    ln -sf "$G/functions/acm.usb0" "$G/configs/c.1/acm.usb0"
+    ln -sf "$G/functions/rndis.usb0" "$G/configs/c.1/rndis.usb0"
+    UDC="$(ls /sys/class/udc 2>/dev/null | grep -v dummy | head -n 1)"
+    [ -n "$UDC" ] && write "$G/UDC" "$UDC"
+fi
+
+sleep 1
+IFACE=""
+for n in rndis0 usb0; do
+    if "$EXPLICIT_BUSYBOX" ifconfig "$n" "$LOCAL_IP" netmask 255.255.255.0 up 2>/dev/null; then
+        IFACE="$n"
+        break
+    fi
+done
+
+if [ -n "$IFACE" ]; then
+    "$EXPLICIT_BUSYBOX" telnetd -b "${LOCAL_IP}:23" -l /bin/sh 2>/dev/null || true
+fi
+if [ -x /usr/sbin/usb-diag ]; then
+    /usr/sbin/usb-diag /dev/ttyGS0 >/dev/null 2>&1 &
+fi
+
+# Never force-reboot on a phone with a broken power button; hold for debug/download mode.
+while :; do
+    sleep 60
+done

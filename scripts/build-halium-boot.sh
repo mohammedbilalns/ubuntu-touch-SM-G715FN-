@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Offline builder for SM-G715FN Halium 13 boot image (private/halium/halium-boot.host-only.img).
+# Never writes to any physical device. Keeps stock vbmeta untouched.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+
+source halium/deviceinfo
+kernel="out/halium-obj/arch/arm64/boot/Image"
+base_initrd="private/halium/initrd.img-touch-arm64"
+dtb="private/stock/boot/dtb"
+partition_size="$deviceinfo_bootimg_partition_size"
+
+test -f "$kernel" || { echo "Missing $kernel (run scripts/kernel-halium.sh)" >&2; exit 1; }
+test -f "$base_initrd" || { echo "Missing $base_initrd" >&2; exit 1; }
+echo "5121da3b7bd75875783220d9842ced1aaab17c2b1238b03860e4515f6145c1ca  $dtb" | sha256sum -c -
+
+work=$(mktemp -d "$PWD/private/halium/boot-build.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+mkdir -p "$work/initrd"
+
+# Unpack Halium initrd and apply SM-G715FN safety overlay (qmult=2 + usb-diag + no reboot -f).
+zcat "$base_initrd" | cpio -D "$work/initrd" -idmu --quiet
+cp -a halium/ramdisk-overlay/. "$work/initrd/"
+mkdir -p "$work/initrd/usr/sbin"
+aarch64-linux-gnu-gcc -Os -Wall -Wextra -Werror -static -s -DUSB_DIAG_MAIN \
+    linux/usb-diag.c -o "$work/initrd/usr/sbin/usb-diag"
+chmod 755 "$work/initrd/scripts/panic/telnet" "$work/initrd/usr/sbin/usb-diag"
+
+# Ensure initrd scripts never force-reboot on failure (broken power button).
+for s in "$work/initrd/scripts/halium" "$work/initrd/scripts/functions"; do
+    if [[ -f "$s" ]]; then
+        sed -i 's/\breboot -f\b/while :; do sleep 60; done/g; s/^\([[:space:]]*\)reboot[[:space:]]*$/\1while :; do sleep 60; done/' "$s"
+    fi
+done
+
+# Harden scripts/halium for SM-G715FN:
+# 1) Parse super dynamic partitions BEFORE resolving datapart= (enables super-only /dev/mapper/xcover_data).
+# 2) Support datapart=tmpfs (RAM-only /userdata for zero-write first bring-up).
+# 3) Never run e2fsck/mke2fs/mount on physical userdata (sda32) without xcover_allow_userdata=1.
+# 4) Guard the duplicate parse-android-dynparts call so dmsetup doesn't re-run on already-mapped LVs.
+python3 - "$work/initrd/scripts/halium" <<'PY'
+import sys
+path = sys.argv[1]
+with open(path, "r") as f:
+    src = f.read()
+
+early_dynparts = """
+	# SM-G715FN: parse Android dynamic partitions in super BEFORE resolving datapart=.
+	_super_dev=""
+	_tries=0
+	while [ $_tries -lt 10 ]; do
+		if [ -b /dev/disk/by-partlabel/super ]; then
+			_super_dev=/dev/disk/by-partlabel/super
+			break
+		elif [ -b /dev/disk/by-name/super ]; then
+			_super_dev=/dev/disk/by-name/super
+			break
+		elif [ -b /dev/sda25 ]; then
+			_super_dev=/dev/sda25
+			break
+		fi
+		_tries=$((_tries + 1))
+		sleep 0.5 2>/dev/null || sleep 1
+	done
+	if [ -n "$_super_dev" ] && [ ! -e /dev/mapper/vendor ]; then
+		tell_kmsg "early parse-android-dynparts on $_super_dev"
+		/sbin/parse-android-dynparts "$_super_dev" | sh
+		dmsetup mknodes
+	fi
+"""
+
+anchor_vg = "\t# First check if LVM volume group has userdata\n"
+assert anchor_vg in src, "missing anchor_vg"
+src = src.replace(anchor_vg, early_dynparts + "\n" + anchor_vg, 1)
+
+old_dup = "\tif [ -b /dev/disk/by-partlabel/super ]; then\n"
+new_dup = "\tif [ -b /dev/disk/by-partlabel/super ] && [ ! -e /dev/mapper/vendor ]; then\n"
+assert old_dup in src, "missing old_dup"
+src = src.replace(old_dup, new_dup, 1)
+
+old_data_block = """\tif [ -z "$path" ]; then
+\t\thalium_panic "Couldn't find data partition."
+\tfi
+
+\t# When LVM support is missing from the ramdisk, or halium_lvm_vg= is unset or names the"""
+
+new_data_block = """\tif [ -z "$path" ]; then
+\t\thalium_panic "Couldn't find data partition."
+\tfi
+
+\tif [ "$path" = "tmpfs" ]; then
+\t\ttell_kmsg "SM-G715FN: mounting tmpfs (512m) at /tmpmnt (userdata untouched)"
+\t\tmount -t tmpfs -o rw,nosuid,nodev,size=512m tmpfs /tmpmnt || halium_panic "Failed to mount tmpfs /tmpmnt."
+\telse
+\t\tcase "$path" in
+\t\t*sda32*|*userdata*|*USERDATA*|*UDA*|*DATAFS*)
+\t\t\tif ! grep -qw xcover_allow_userdata=1 /proc/cmdline; then
+\t\t\t\thalium_panic "Refusing to touch physical userdata ($path) without xcover_allow_userdata=1"
+\t\t\tfi
+\t\t\t;;
+\t\tesac
+\t# When LVM support is missing from the ramdisk, or halium_lvm_vg= is unset or names the"""
+
+assert old_data_block in src, "missing old_data_block"
+src = src.replace(old_data_block, new_data_block, 1)
+
+old_after_mount = """\tmount -o discard,$OPTIONS $path /tmpmnt
+
+\t# setup super partition if exists"""
+new_after_mount = """\tmount -o discard,$OPTIONS $path /tmpmnt
+\tfi
+
+\t# setup super partition if exists"""
+assert old_after_mount in src, "missing old_after_mount"
+src = src.replace(old_after_mount, new_after_mount, 1)
+
+with open(path, "w") as f:
+    f.write(src)
+print("Patched scripts/halium cleanly")
+PY
+sh -n "$work/initrd/scripts/halium"
+sh -n "$work/initrd/scripts/functions"
+sh -n "$work/initrd/scripts/panic/telnet"
+
+# Repack initrd (gzip, matching deviceinfo_ramdisk_compression).
+(
+    cd "$work/initrd"
+    find . -print0 | LC_ALL=C sort -z |
+        cpio --quiet --null --reproducible --owner=0:0 -o -H newc | gzip -n -9
+) > "$work/halium-initrd.cpio.gz"
+
+out="$work/halium-boot.host-only.img"
+mkbootimg --header_version "$deviceinfo_bootimg_header_version" \
+    --pagesize "$deviceinfo_flash_pagesize" \
+    --base "$deviceinfo_flash_offset_base" \
+    --kernel_offset "$deviceinfo_flash_offset_kernel" \
+    --ramdisk_offset "$deviceinfo_flash_offset_ramdisk" \
+    --dtb_offset "$deviceinfo_flash_offset_dtb" \
+    --tags_offset "$deviceinfo_flash_offset_tags" \
+    --os_version "$deviceinfo_bootimg_os_version" \
+    --os_patch_level "$deviceinfo_bootimg_os_patch_level" \
+    --cmdline "$deviceinfo_kernel_cmdline" \
+    --kernel "$kernel" \
+    --dtb "$dtb" \
+    --ramdisk "$work/halium-initrd.cpio.gz" \
+    --output "$out"
+
+printf 'SEANDROIDENFORCE' >> "$out"
+(( $(stat -c %s "$out") <= partition_size - 131072 ))
+salt=$(sha256sum "$out" | awk '{ print $1 }')
+avbtool add_hash_footer --image "$out" --partition_size "$partition_size" \
+    --partition_name boot --hash_algorithm sha256 --algorithm NONE --salt "$salt"
+(( $(stat -c %s "$out") == partition_size ))
+mv -fT "$out" private/halium/halium-boot.host-only.img
+sha256sum "$work/halium-initrd.cpio.gz" private/halium/halium-boot.host-only.img > out/halium-boot.SHA256SUMS
+cat out/halium-boot.SHA256SUMS

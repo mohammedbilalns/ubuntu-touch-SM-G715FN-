@@ -1,6 +1,8 @@
-# Galaxy XCover Pro SM-G715FN — native Linux only
+# Galaxy XCover Pro SM-G715FN — Ubuntu Touch (Lomiri) via Halium
 
-Build the [Linux-only port](LINUX-BOOT-PLAN.md) for `xcoverpro`. The intended normal boot path goes directly to an ARM64 Linux kernel and Linux initramfs. No OS menu, Android userspace, Halium container or Android fallback is required. Samsung firmware and boot image formats remain relevant to hardware compatibility.
+**Target updated by owner (2026-12-29):** Pivot from native-Linux-only to **real Ubuntu Touch (Lomiri) via Halium** (matching stock Android 13 `G715FNXXSDFXA1`, `halium-13` / `ubuntu-touch` rootfs + Samsung `vendor` container + `libhybris` + Mali-G72 GPU acceleration). Prior native-Linux milestones (Trials 4–26) remain preserved in [LINUX-BOOT-PLAN.md](LINUX-BOOT-PLAN.md) as verified hardware bring-up evidence. See [UBUNTU-TOUCH-HALIUM-PLAN.md](UBUNTU-TOUCH-HALIUM-PLAN.md) for the active Halium port plan.
+
+All power, backup, USB verification, and rollback safety rules below remain **strictly in force** (broken power button; never power off; never write `PIT`, `vbmeta`, `EFS`, `CACHE`, or `USERDATA` without explicit authorization; keep `rndis.usb0/qmult=2` / `usb-uether-qlen.patch` and button-free Download Mode re-entry preserved in Halium initramfs).
 
 The owner requested a physical Linux boot on the SM-G715FN. Allow one controlled normal start of the selected Linux image after the checks below. The request does not authorize unrelated partition writes, changes to verified boot or an uncontrolled reboot.
 

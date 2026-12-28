@@ -1,0 +1,14 @@
+[Unit]
+Description=SM-G715FN USB ACM (usb-diag) + RNDIS (qmult=2) safety channel
+After=local-fs.target
+DefaultDependencies=yes
+
+[Service]
+Type=simple
+ExecStartPre=/usr/local/sbin/xcover-usb-setup.sh
+ExecStart=/usr/sbin/usb-diag /dev/ttyGS0
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
