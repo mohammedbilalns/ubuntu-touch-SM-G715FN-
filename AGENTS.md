@@ -62,11 +62,11 @@ Wait for USB re-enumeration. Confirm that the intended phone is the only compati
 
 ## Linux-only development
 
-Consult [resources.md](resources.md) and [the pinned kernel research](KERNEL-RESEARCH.md) before choosing sources. Start with a self-contained Linux initramfs. Prototype a verified microSD root filesystem with a virtual disk on the host. If the root is unavailable, keep Linux diagnostics running in RAM. Do not automatically restart, format storage or search internal partitions for a substitute.
+Consult [resources.md](resources.md) and [the pinned kernel research](KERNEL-RESEARCH.md) before choosing sources. Start with a self-contained Linux initramfs. Target internal UFS only. Prototype a verified Linux root filesystem with a synthetic UFS disk on the host. Never treat encrypted userdata as available space. If the root is unavailable, keep Linux diagnostics running in RAM. Do not automatically restart, format storage or search internal partitions for a substitute.
 
 - Treat the existing OS as a source of read-only hardware evidence. Protect user data and restoration options. Removing Android from the design does not require erasing any partitions.
 - Start with read-only inventory and host-side builds. Record model, firmware, kernel source revision, boot image format and storage layout before choosing a port.
-- Treat other Exynos 9611 devices as references only. Never flash another model's images or reuse its partition addresses. A microSD root filesystem still needs a compatible kernel and boot path.
+- Treat other Exynos 9611 devices as references only. Never flash another model's images or reuse its partition addresses.
 - Keep build, image packaging, validation and device operations separate. Default to a dry run. Never make a build, test or cleanup command change the phone's state.
 - A mode change does not authorize unlocking, wiping, flashing, repartitioning, changing verified boot or writing storage. Before destructive work, require explicit authorization, verified backups, matching stock firmware and a restoration plan compatible with the power rules.
 - Keep code modular. Isolate ADB and Heimdall calls behind a shared mode check. Accept only explicit destinations and reject missing or unknown values. Keep firmware, private keys, device identifiers and raw dumps out of version control.

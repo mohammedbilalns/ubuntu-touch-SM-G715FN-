@@ -14,8 +14,11 @@ Start with the [Linux-only build plan](LINUX-BOOT-PLAN.md), [pinned kernel sourc
 
 - [Linux initramfs](https://docs.kernel.org/filesystems/ramfs-rootfs-initramfs.html) — self-contained startup and root handoff.
 - [QEMU ARM virt](https://www.qemu.org/docs/master/system/arm/virt.html) — test direct startup and missing-media behavior.
-- [Ubuntu Base ARM64](https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/) — initial distribution candidate for a virtual microSD image.
+- [Ubuntu Base ARM64](https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/) — Ubuntu 22.04.5 for the embedded ramdisk and the virtual UFS root.
 - [dm-verity](https://docs.kernel.org/admin-guide/device-mapper/verity.html) and [ext4](https://docs.kernel.org/admin-guide/ext4.html) — integrity and read-only mounting.
+- [QEMU UFS](https://www.qemu.org/docs/master/system/devices/ufs.html) and [Linux UFS](https://docs.kernel.org/scsi/ufs.html) — PCI emulation and platform driver differences.
+- [XCover Pro community release](https://github.com/MrCloudy2/android_device_samsung_xcoverpro/releases/tag/lineage-24.0-20261102) — offline reference for normal boot layout and individual device tree hashes. Its installation method is outside the project's rules.
+- [Debian ARM64 kernels](https://deb.debian.org/debian/pool/main/l/linux-signed-arm64/) and [static BusyBox](https://deb.debian.org/debian/pool/main/b/busybox/) — VM dependencies pinned in [inputs.sha256](inputs.sha256).
 
 ## Other Exynos 9611 devices
 

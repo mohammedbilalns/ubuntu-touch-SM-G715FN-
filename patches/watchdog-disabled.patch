@@ -1,0 +1,22 @@
+--- a/drivers/watchdog/s3c2410_wdt.c
++++ b/drivers/watchdog/s3c2410_wdt.c
+@@ -1135,6 +1135,19 @@
+ 
+ 	/* This function does not return. */
+ }
++#else
++/* Vendor PMU and debug callers still reference these when reset is off. */
++int __s3c2410wdt_set_emergency_reset(unsigned int timeout_cnt, int index,
++                                    unsigned long addr)
++{
++	pr_warn_once("Emergency watchdog reset unsupported by this build\n");
++	return -EOPNOTSUPP;
++}
++
++int s3c2410wdt_set_emergency_reset(unsigned int timeout_cnt, int index)
++{
++	return __s3c2410wdt_set_emergency_reset(timeout_cnt, index, _RET_IP_);
++}
+ #endif
+ 
+ #ifdef CONFIG_PM_SLEEP

@@ -1,0 +1,36 @@
+#!/bin/bash
+# A volatile Ubuntu system. No partition mounts or persistent writes.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+log() {
+    echo "xcover: $*"
+    echo "xcover: $*" >> /boot.log
+    if [[ -c /dev/kmsg ]]; then (echo "<6>xcover: $*" > /dev/kmsg) 2>/dev/null; fi
+}
+hold() {
+    log "RAM_DIAGNOSTICS $1"
+    while true; do sleep 3600; done
+}
+mount -n -t devtmpfs devtmpfs /dev || hold devtmpfs
+mount -n -t proc proc /proc || hold proc
+mount -n -t sysfs sysfs /sys || hold sysfs
+mount -n -t tmpfs -o nosuid,nodev tmpfs /run || hold tmpfs
+source /etc/os-release || hold release
+[[ $$ == 1 && "$ID" == ubuntu && "$(uname -m)" == aarch64 ]] || hold identity
+log "EMBEDDED_READY $PRETTY_NAME $(uname -m) PID=$$"
+# No physical serial shell. Only the virt test machine has this compatible string.
+if grep -aq 'linux,dummy-virt' /proc/device-tree/compatible 2>/dev/null && [[ -c /dev/ttyAMA0 ]]; then
+    while true; do
+        setsid --ctty /bin/bash --noprofile --norc -i </dev/ttyAMA0 >/dev/ttyAMA0 2>&1
+        sleep 1
+    done
+fi
+for i in {1..15}; do
+    [[ -c /dev/fb0 ]] && break
+    sleep 1
+done
+if [[ -c /dev/fb0 ]]; then
+    /usr/sbin/boot-status || hold framebuffer-failed
+    hold display-ready
+fi
+hold no-framebuffer

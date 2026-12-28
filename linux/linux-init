@@ -1,0 +1,20 @@
+#!/bin/bash
+# Minimal Ubuntu PID 1 for the isolated serial console of the VM.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/run
+export TERM=vt100
+hold() {
+    echo "xcover: ROOT_DIAGNOSTICS $1"
+    while true; do sleep 3600; done
+}
+for path in /run /tmp; do
+    mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$path" || hold tmpfs
+done
+source /etc/os-release || hold release
+[[ $$ == 1 && "$ID" == ubuntu && "$(uname -m)" == aarch64 ]] || hold identity
+grep -q ' / ext4 ro,' /proc/mounts || hold mount
+echo "xcover: UBUNTU_READY $PRETTY_NAME $(uname -m) PID=$$"
+while true; do
+    setsid --ctty /bin/bash --noprofile --norc -i </dev/ttyAMA0 >/dev/ttyAMA0 2>&1
+    sleep 1
+done

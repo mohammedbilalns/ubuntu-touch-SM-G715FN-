@@ -1,0 +1,66 @@
+#!/bin/busybox sh
+# Linux PID 1. The only real-device profile currently built is RAM-only.
+export PATH=/bin
+bb=/bin/busybox
+log() {
+    echo "xcover: $*"
+    echo "xcover: $*" >> /boot.log
+    if [ -c /dev/kmsg ]; then (echo "<6>xcover: $*" > /dev/kmsg) 2>/dev/null; fi
+}
+diagnose() {
+    log "RAM_DIAGNOSTICS $1"
+    while :; do "$bb" sleep 3600; done
+}
+"$bb" mount -t devtmpfs devtmpfs /dev || diagnose devtmpfs
+"$bb" mount -t proc proc /proc || diagnose proc
+"$bb" mount -t sysfs sysfs /sys || diagnose sysfs
+log "RAM_READY $("$bb" uname -m)"
+[ -f /vm.sha256 ] || diagnose no-provisioned-root
+# The VM profile is separate from the Samsung ramdisk. No board modules come from Debian.
+for module in /modules/*.ko; do
+    "$bb" insmod "$module" || diagnose module
+done
+# Wait for UFS LUN 0. Require exactly one GPT partition named linux-root.
+# Scanning by SCSI name alone would also pick up USB drives.
+scan() {
+    disk=
+    for part in /sys/class/block/sd*/partition; do
+        [ -f "$part" ] || continue
+        entry=${part%/partition}
+        "$bb" grep -qx 'PARTNAME=linux-root' "$entry/uevent" || continue
+        path=$("$bb" readlink -f "$entry")
+        case "$path" in
+            */host*/target*/*:0:0:0/block/*) ;;
+            *) continue ;;
+        esac
+        controller=${path%/host*}
+        [ "$("$bb" basename "$("$bb" readlink -f "$controller/driver")")" = ufshcd ] || continue
+        [ -z "$disk" ] || diagnose duplicate-root
+        disk=/dev/${entry##*/}
+    done
+}
+for i in 1 2 3 4 5; do
+    "$bb" sleep 1
+    scan
+    [ -b "$disk" ] && break
+done
+[ -b "$disk" ] || diagnose missing-root
+"$bb" sleep 1
+scan
+[ -b "$disk" ] || diagnose root-lost
+log "UFS_ROOT $disk"
+[ "$("$bb" blockdev --getsize64 "$disk")" = 134217728 ] || diagnose wrong-size
+"$bb" blockdev --setro "$disk" || diagnose protect
+[ "$("$bb" blockdev --getro "$disk")" = 1 ] || diagnose writable
+read -r expected < /vm.sha256 || diagnose manifest
+[ "${#expected}" -eq 64 ] || diagnose manifest
+actual=$("$bb" sha256sum "$disk") || diagnose read-error
+[ "${actual%% *}" = "$expected" ] || diagnose bad-digest
+# Only a clean, offline-checked filesystem can match the embedded digest.
+"$bb" mount -t ext4 -o ro,noload,nodev,nosuid "$disk" /rootfs || diagnose ext4
+[ -x /rootfs/sbin/linux-init ] && [ -x /rootfs/bin/bash ] || diagnose missing-init
+log "ROOT_VERIFIED read-only"
+for dir in proc sys dev; do
+    "$bb" mount -o move "/$dir" "/rootfs/$dir" || diagnose move
+done
+exec /bin/busybox switch_root /rootfs /sbin/linux-init

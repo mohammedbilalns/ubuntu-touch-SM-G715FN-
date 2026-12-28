@@ -9,7 +9,7 @@ export KBUILD_BUILD_TIMESTAMP='2026-01-01 00:00:00 UTC'
 src="$PWD/out/kernel"
 obj="$PWD/out/obj"
 mkdir -p "$obj"
-for patch in "$PWD"/out/downloads/000[12]-*.patch; do
+for patch in "$PWD"/out/downloads/000[12]-*.patch "$PWD/patches/watchdog-disabled.patch"; do
     if git -C "$src" apply --check -R "$patch" 2>/dev/null; then continue; fi
     git -C "$src" apply "$patch"
 done

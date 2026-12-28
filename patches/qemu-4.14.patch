@@ -1,0 +1,173 @@
+--- a/kernel/rcu/tasks.h
++++ b/kernel/rcu/tasks.h
+@@ -28,8 +28,10 @@
+ #define RTGS_INVOKE_CBS		10
+ #define RTGS_WAIT_CBS		11
+ 
++#ifdef CONFIG_TASKS_TRACE_RCU
+ static atomic_t trc_n_readers_need_end;		// Number of waited-for readers.
+ static DECLARE_WAIT_QUEUE_HEAD(trc_wait);	// List of holdout tasks.
++#endif
+ 
+ /*
+  * Simple variant of RCU whose quiescent states are voluntary context
+@@ -562,6 +564,7 @@
+ }
+ EXPORT_SYMBOL_GPL(call_rcu_tasks_trace);
+ 
++#ifdef CONFIG_TASKS_TRACE_RCU
+ /* If we are the last reader, wake up the grace-period kthread. */
+ void rcu_read_unlock_trace_special(struct task_struct *t)
+ {
+@@ -570,3 +573,4 @@
+ 		wake_up(&trc_wait);
+ }
+ EXPORT_SYMBOL_GPL(rcu_read_unlock_trace_special);
++#endif
+--- a/include/linux/nmi.h
++++ b/include/linux/nmi.h
+@@ -123,7 +123,7 @@
+ extern void sl_softirq_exit(void);
+ unsigned long long get_dss_softlockup_thresh(void);
+ #else
+-static inline void void sl_softirq_entry(const char *, void *) { }
++static inline void sl_softirq_entry(const char *name, void *data) { }
+ static inline void sl_softirq_exit(void) { }
+ #endif
+ 
+--- a/include/linux/debug-snapshot.h
++++ b/include/linux/debug-snapshot.h
+@@ -190,6 +190,8 @@
+ 
+ #else
+ #define dbg_snapshot_acpm(a,b,c)		do { } while(0)
++#define dbg_snapshot_save_log(a,b)       do { } while (0)
++#define dbg_snapshot_print_notifier_call(a,b,c) do { } while (0)
+ #define dbg_snapshot_task(a,b)		do { } while(0)
+ #define dbg_snapshot_work(a,b,c,d)		do { } while(0)
+ #define dbg_snapshot_clockevent(a,b,c)	do { } while(0)
+--- a/arch/arm64/kernel/psci.c
++++ b/arch/arm64/kernel/psci.c
+@@ -21,7 +21,9 @@
+ #include <linux/delay.h>
+ #include <linux/psci.h>
+ #include <linux/mm.h>
++#ifdef CONFIG_ARCH_EXYNOS
+ #include <soc/samsung/exynos-cpupm.h>
++#endif
+ 
+ #include <uapi/linux/psci.h>
+ 
+@@ -78,8 +80,10 @@
+ 	 * There are no known implementations of PSCI actually using the
+ 	 * power state field, pass a sensible default for now.
+ 	 */
++#ifdef CONFIG_ARCH_EXYNOS
+ 	if (exynos_cpuhp_last_cpu(cpu))
+ 		affinity_level = 1;
++#endif
+ 
+ 	state = ((PSCI_POWER_STATE_TYPE_POWER_DOWN
+ 			<< PSCI_0_2_POWER_STATE_TYPE_SHIFT)
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -3602,8 +3602,10 @@
+ {
+ 	struct rt_rq *rt_rq;
+ 
++#ifdef CONFIG_SCHED_USE_FLUID_RT
+ 	if (frt_disable_cpufreq)
+ 		return 0;
++#endif
+ 
+ 	rt_rq = &(cpu_rq(cpu)->rt);
+ 	return rt_rq->avg.util_avg;
+@@ -6188,7 +6190,7 @@
+  *
+  * Return: the (estimated) utilization for the specified CPU
+  */
+-static inline unsigned long cpu_util(int cpu)
++unsigned long cpu_util(int cpu)
+ {
+ 	struct cfs_rq *cfs_rq;
+ 	unsigned int util;
+@@ -10994,11 +10996,13 @@
+ 	int pulled_task = 0;
+ 	u64 curr_cost = 0;
+ 
++#ifdef CONFIG_SCHED_EMS
+ 	if (sched_feat(EXYNOS_MS)) {
+ 		lb_newidle_balance(this_rq, rf, &pulled_task, sd);
+ 		if (pulled_task)
+ 			return pulled_task;
+ 	}
++#endif
+ 
+ 	/*
+ 	 * We must set idle_stamp _before_ calling idle_balance(), such that we
+--- a/drivers/gpu/Makefile
++++ b/drivers/gpu/Makefile
+@@ -2,6 +2,7 @@
+ # taken to initialize them in the correct order. Link order is the only way
+ # to ensure this currently.
+ obj-$(CONFIG_TEGRA_HOST1X)	+= host1x/
+-obj-y			+= arm/ drm/ vga/ exynos/
++obj-y			+= drm/ vga/ exynos/
++obj-$(CONFIG_ARCH_EXYNOS) += arm/
+ obj-$(CONFIG_IMX_IPUV3_CORE)	+= ipu-v3/
+ obj-$(CONFIG_TRACE_GPU_MEM)		+= trace/
+--- a/kernel/cpu.c
++++ b/kernel/cpu.c
+@@ -1432,6 +1432,11 @@
+ 	return ret;
+ }
+ EXPORT_SYMBOL_GPL(cpus_up);
++
++#ifndef CONFIG_PM_SLEEP_SMP
++struct cpumask cpu_fastoff_mask;
++struct cpumask cpu_faston_mask;
++#endif
+ 
+ #ifdef CONFIG_PM_SLEEP_SMP
+ static cpumask_var_t frozen_cpus;
+--- a/include/linux/sec_debug.h
++++ b/include/linux/sec_debug.h
+@@ -347,9 +347,21 @@
+ extern unsigned long sec_debug_get_kevent_index_addr(int type);
+ 
+ extern void sec_debug_set_task_in_pm_suspend(uint64_t task);
++#ifdef CONFIG_SEC_DEBUG
+ extern void sec_debug_set_task_in_sys_reboot(uint64_t task);
++#else
++static inline void sec_debug_set_task_in_sys_reboot(uint64_t task) { }
++#endif
++#ifdef CONFIG_SEC_DEBUG
+ extern void sec_debug_set_task_in_sys_shutdown(uint64_t task);
++#else
++static inline void sec_debug_set_task_in_sys_shutdown(uint64_t task) { }
++#endif
++#ifdef CONFIG_SEC_DEBUG
+ extern void sec_debug_set_task_in_dev_shutdown(uint64_t task);
++#else
++static inline void sec_debug_set_task_in_dev_shutdown(uint64_t task) { }
++#endif
+ extern void sec_debug_set_sysrq_crash(struct task_struct *task);
+ extern void sec_debug_set_task_in_soft_lockup(uint64_t task);
+ extern void sec_debug_set_cpu_in_soft_lockup(uint64_t cpu);
+@@ -357,8 +369,16 @@
+ extern void sec_debug_set_cpu_in_hard_lockup(uint64_t cpu);
+ extern void sec_debug_set_unfrozen_task(uint64_t task);
+ extern void sec_debug_set_unfrozen_task_count(uint64_t count);
++#ifdef CONFIG_SEC_DEBUG
+ extern void sec_debug_set_task_in_sync_irq(uint64_t task, unsigned int irq, const char *name, struct irq_desc *desc);
++#else
++static inline void sec_debug_set_task_in_sync_irq(uint64_t task, unsigned int irq, const char *name, struct irq_desc *desc) { }
++#endif
++#ifdef CONFIG_SEC_DEBUG
+ extern void sec_debug_set_device_shutdown_timeinfo(uint64_t start, uint64_t end, uint64_t duration, uint64_t func);
++#else
++static inline void sec_debug_set_device_shutdown_timeinfo(uint64_t start, uint64_t end, uint64_t duration, uint64_t func) { }
++#endif
+ extern void sec_debug_clr_device_shutdown_timeinfo(void);
+ 
+ extern struct watchdogd_info *sec_debug_get_wdd_info(void);
