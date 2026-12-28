@@ -71,13 +71,17 @@ Match the contract already validated in `scripts/vm.sh` / `out/all-tests.log`:
 
 Complete these **in order** before requesting authorization for any non-`BOOT` write:
 
-1. **Capture live handset diagnostics via `BOOT`-only `usb-diag`** (*mostly completed in Trial 5, `e18aa3e9…`, 2026-12-28*):
-   - `INITRD_START=0x89000000`, `INITRD_END=0x8912b000` (`1,224,704` B) — **`sboot` replaced the static DT `0x84000000..0x841fffff` range**, lifting the 2 MiB assumption.
-   - `UFS_CTRL=present` (`13520000.ufs` probed, `androidboot.boot_devices=13520000.ufs`).
-   - `MemTotal: 3,637,164 kB`, `MemAvailable: 3,339,832 kB`.
-   - `FB0=1080x2340 virt=1080x4680 bpp=32 line=4320 smem=20217600`.
-   - `POWER` (`battery` 91% Charging, `4.143 V`, `34.0°C`, `sm5713-*`) and `NET` (`wlan0`/`wlan1`/`p2p0`/`wifi-aware0`, `rmnet0`–`rmnet7`, `umts_dm0`) registered.
-   - **Still to confirm:** full `/proc/cmdline` tail beyond 511 B (buffer raised to 2048 B in `linux/usb-diag.c`) and `/proc/self/mounts` (fixed `O_NOFOLLOW` symlink issue), plus block node naming for `13520000.ufs` without mounting.
+1. **Capture live handset diagnostics via `BOOT`-only `usb-diag`** (*completed across Trials 5–10, 2026-12-28*):
+   - `INITRD_START=0x89000000`, `INITRD_END=0x8906f000`–`0x8912b000` — **`sboot` replaced the static DT `0x84000000..0x841fffff` range**.
+   - Full `CMDLINE` prefix (2,047 B) had **no `skip_initramfs` or `rdinit=`** (`androidboot.boot_devices=13520000.ufs`, `androidboot.revision=4`, `androidboot.dtbo_idx=2`).
+   - `UFS_CTRL=present` (`13520000.ufs`) with **exact live sysfs GPT partition map** (lowercase `PARTNAME=`):
+     - `sda10:dtbo:8388608`, `sda12:boot:61865984`, `sda13:recovery:71106560`
+     - `sda24:metadata:33554432`, `sda25:super:6644826112`
+     - **`sda28:cache:209715200`** (exact byte match to `out/cache-root.ext4`)
+     - `sda32:userdata:55998152704`
+   - `MemTotal: 3,637,160 kB`, `FB0=1080x2340 virt=1080x4680 bpp=32 line=4320 smem=20217600 rgb=16/8,8/8,0/8` (physically ABGR `r=0, g=8, b=16`).
+   - `POWER` (`battery` Charging, `sm5713-*`) and `NET` (`wlan0`/`wlan1`/`p2p0`/`wifi-aware0`, `rmnet0`–`rmnet7`, `umts_dm0`) registered.
+   - **Next gate for `CACHE` (`sda28`):** Build a `BOOT`-only `mobile-diag` probe that checks `PARTNAME=cache` read-only against `out/cache-root.ext4`'s SHA-256 (falling back to RAM on mismatch), verify in QEMU, then request explicit one-time authorization to flash `CACHE` (`209,715,200` B, restorable via `cache.sparse.img` from pinned CSC TAR).
 2. **Validate the rootfs image on host QEMU** using `scripts/vm.sh`-style isolated tests:
    - Exact target byte capacity (e.g., `<= 209,715,200` B for `CACHE` or `<= 6,644,826,112` B for `SUPER`).
    - Exact target `PARTUUID`, read-only ext4, digest verification pass, and `missing` / `corrupt` negative controls staying in RAM.

@@ -324,4 +324,19 @@ Trial 8 authorizations are spent.
   - `UFS_PART=none` because `emit_ufs_parts()` matched uppercase PIT names (`CACHE`/`SUPER`/...) instead of lowercase GPT `PARTNAME=` values (fixed to `strcasecmp()` in `linux/usb-diag.c` for the next build).
 - **Host kernel config verified:** `CONFIG_USB_CONFIGFS_NCM=y` / `CONFIG_USB_F_NCM=y` (USB Ethernet) and `CONFIG_SCSC_CORE=y` with `CONFIG_SCSC_CORE_FW_LOCATION="/vendor/etc/wifi"` (Wi-Fi firmware path).
 
-Trial 9 authorizations are spent. The phone remains running Trial 9 in RAM on USB power with no internal partitions mounted.
+Trial 9 authorizations are spent.
+
+### Tenth physical BOOT trial — exact live UFS partition layout verified (2026-12-28)
+
+- **Transfer & boot:** Returned via button-free `--reboot-download`. `private/stock/mobile-diag.host-only.img` (`2310e67f48ee08c786cf13c886c742cf15f4100a68754d0b907dc80e1df97b59`, `61,865,984` B, `456,665`-byte initramfs) flashed cleanly with `--no-reboot` (`EXIT_CODE=0`), `close-pc-screen --resume` exited `0`, and port `3-5` enumerated as `0525:a4a7` (`/dev/ttyACM0`) at +28.1 s. Logs are in ignored `private/stock/trial-mobile-diag-10/`.
+- **Verified live read-only UFS sysfs partition map (`UFS_CTRL=present`, lowercase GPT `PARTNAME=`):**
+  - `sda10:dtbo:8388608` (`8.00 MiB`)
+  - `sda12:boot:61865984` (`59.00 MiB`)
+  - `sda13:recovery:71106560` (`67.81 MiB`)
+  - `sda24:metadata:33554432` (`32.00 MiB`)
+  - `sda25:super:6644826112` (`6,337.00 MiB`)
+  - `sda28:cache:209715200` (`200.00 MiB` — exact match to `out/cache-root.ext4`)
+  - `sda32:userdata:55998152704` (`~52.15 GiB`)
+- `battery` `Charging`, `88%`, `4105000` uV, `348` (34.8°C).
+
+Trial 10 authorizations are spent. The phone remains running Trial 10 in RAM on USB power with no internal partitions mounted.

@@ -216,11 +216,12 @@ static void emit_ufs_parts(int out)
         dprintf(out, "UFS_PART=unavailable\n");
         return;
     }
-    int found = 0;
+    int found = 0, sd_seen = 0;
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL) {
         if (strncmp(ent->d_name, "sd", 2) != 0)
             continue;
+        ++sd_seen;
         char uevent_path[320], size_path[320], uevent[512], size_buf[64];
         if (snprintf(uevent_path, sizeof uevent_path, "/sys/class/block/%s/uevent", ent->d_name) >= (int)sizeof uevent_path ||
             snprintf(size_path, sizeof size_path, "/sys/class/block/%s/size", ent->d_name) >= (int)sizeof size_path)
@@ -242,7 +243,8 @@ static void emit_ufs_parts(int out)
             continue;
         if (strcasecmp(partname, "cache") != 0 && strcasecmp(partname, "super") != 0 &&
             strcasecmp(partname, "userdata") != 0 && strcasecmp(partname, "boot") != 0 &&
-            strcasecmp(partname, "recovery") != 0 && strcasecmp(partname, "metadata") != 0)
+            strcasecmp(partname, "recovery") != 0 && strcasecmp(partname, "dtbo") != 0 &&
+            strcasecmp(partname, "metadata") != 0)
             continue;
         unsigned long long sectors = 0;
         if (read_text_file(size_path, size_buf, sizeof size_buf) > 0)
@@ -252,7 +254,7 @@ static void emit_ufs_parts(int out)
     }
     closedir(dir);
     if (!found)
-        dprintf(out, "UFS_PART=none\n");
+        dprintf(out, "UFS_PART=none(sd_seen=%d)\n", sd_seen);
 }
 
 static void emit_multiline_bounded(int out, const char *key, const char *path, int max_lines)
