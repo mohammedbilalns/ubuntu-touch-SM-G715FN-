@@ -464,8 +464,8 @@ Trial 25 authorization is spent.
 - **Verified persistent disk, battery, Bluetooth & desktop:**
   - `df -h /` after full desktop install: `6.1G` total, `1.1G` used, **`4.7G` free** (`19%`).
   - Battery: `status=Full`, `capacity=100`, `voltage_now=4348000` (`4.348 V`), `current_now=279`, `health=Good`.
-  - Bluetooth: `/dev/scsc_h4_0` (`245,0`) and `/vendor/etc/wifi/mx140_bt.hcf` present (`CONFIG_SCSC_BT=y`, `CONFIG_SCSC_BT_BLUEZ` disabled; BlueZ requires either `CONFIG_SCSC_BT_BLUEZ=y` or an H4-to-PTY bridge).
-  - Desktop confirmed on screen: `x11-fbdev: running 540x1170 -> 1080x2340 ABGR, touch=ok`; resized `52x26+8+44` terminal fits cleanly inside the screen below the punch hole. Old Home screen flashed on tap because `/usr/sbin/mobile-fbdev` inside `SUPER` predated `/run/fb.pause`; cross-compiled updated static `mobile-fbdev` for atomic in-place replacement over SSH.
+  - Bluetooth: `/dev/scsc_h4_0` (`245,0`) and `/vendor/etc/wifi/mx140_bt.hcf` present (`CONFIG_SCSC_BT=y`, `CONFIG_SCSC_BT_BLUEZ` disabled; BlueZ requires either `CONFIG_SCSC_BT_BLUEZ=y` or an H4-to-PTY bridge). **Verified live via `linux/bt-probe.c`:** `scsc_bt_h4_open` started BT service (`version=2`), loaded `/vendor/etc/wifi/mx140_bt.hcf` (`flat conf = 0`), returned `HCI_Command_Complete` `04 0e 04 01 03 0c 00` (`HCI_Reset` status `0x00` success), and released cleanly.
+  - Desktop confirmed on screen: `x11-fbdev: running 540x1170 -> 1080x2340 ABGR, touch=ok`; resized `52x26+8+44` terminal fits cleanly inside the screen below the punch hole, and `onboard` was installed persistently and wired into `scripts/desktop-start`. Old Home screen flashed on tap because `/usr/sbin/mobile-fbdev` inside `SUPER` predated `/run/fb.pause`; atomically replaced over SSH with the updated static binary (effective on next boot).
 - **Notes fixed in source for next `BOOT`:** `/sys` inherited `MS_RDONLY` from the RAM parent mount (removed `MS_RDONLY` in `linux/mobile-fbdev.c`); added `export PATH=...` inside `wifi-up` in `scripts/super-rootfs.sh` (`dash` does not read `/root/.bashrc`).
 
 Trial 26 authorization is spent.
