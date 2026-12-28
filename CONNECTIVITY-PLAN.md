@@ -10,15 +10,16 @@ Host-side engineering plan grounded in `out/obj/.config` and the pinned `4.14.35
 - `CONFIG_USB_CONFIGFS_NCM=y`
 - `CONFIG_USB_F_ACM=y` / `CONFIG_USB_CONFIGFS_ACM=y` (proven in Trials 4–16)
 
-*(Note: `out/virt-obj/.config` does not enable `CONFIG_USB_CONFIGFS_NCM`, so NCM bind must be tested on hardware or after enabling it in `configs/qemu-4.14.config`.)*
+The baseline `out/virt-obj/.config` enables ACM only. [Trial 19](LINUX-BOOT-PLAN.md#nineteenth-physical-boot-trial--acmncm-enumeration-verified-ipv4-unresolved-2026-12-28) verified composite ACM + NCM enumeration and read-only serial diagnostics on the handset. IPv4 pings failed at ARP despite an on-link route and carrier. Host NAT and USB-based package installation require working IP traffic first.
 
 ### Recommended configfs layout (preserve `acm.usb0`!)
 Keep `acm.usb0` (`usb-diag` + `reboot-download`) as the **first** function alongside `ncm.usb0` under the existing `/config/usb_gadget/status` gadget (with a composite-class descriptor `bDeviceClass=0xEF`, `bDeviceSubClass=0x02`, `bDeviceProtocol=0x01`, distinct `idProduct` e.g. `0xa4a9` so host drivers bind both CDC ACM and CDC NCM cleanly):
 1. `mkdir functions/ncm.usb0`
-2. Set locally administered `dev_addr` / `host_addr` (avoiding collisions)
-3. `ln -s functions/ncm.usb0 configs/c.1/ncm.usb0`
+2. `ln -s functions/ncm.usb0 configs/c.1/ncm.usb0`
+   - **Exynos 4.14 quirk (Trial 18):** Do **not** write `dev_addr` or `host_addr` (or read `ifname`) before binding `UDC`. Samsung's `f_ncm.c` (`ncm_alloc_inst()`) leaves `opts->net = NULL` until `ncm_bind()` calls `gether_setup_name_default("ncm")`, so pre-bind writes call `netdev_priv(NULL)` in `gether_set_dev_addr()` and panic (`oops=panic`). `gether_setup_name_default("ncm")` generates random locally administered MAC addresses automatically.
+3. Set `bDeviceClass=0xef`, `bDeviceSubClass=0x02`, `bDeviceProtocol=0x01`, `idProduct=0xa4a9`
 4. Bind `UDC` to `13200000.dwc3`
-5. Bring up `usb0` inside Linux userspace (e.g., `10.15.19.82/24`, matching typical postmarketOS/Ubuntu Touch USB networking) with static host route `10.15.19.100/24` and optional host NAT forwarding for `apt` installs into `SUPER` (`~5.9 GiB` free).
+5. Read `functions/ncm.usb0/ifname` (now valid, `ncm0`) and configure `10.15.19.82/24`. Use `10.15.19.100/24` on the host USB interface for direct link testing.
 
 ## 2. Native Wi-Fi (`wlan0`, Samsung SCSC / Maxwell)
 
@@ -35,7 +36,7 @@ Keep `acm.usb0` (`usb-diag` + `reboot-download`) as the **first** function along
 | MAC address file | `/mnt/vendor/efs/wifi/.mac.info` (read-only if ever mounted; `CONFIG_SCSC_WLAN_ENABLE_MAC_RANDOMISATION=y` is enabled so `EFS` stays untouched during initial bring-up) |
 
 ### Staging steps for `SUPER` (`sda25`, `~5.9 GiB` free)
-1. **Extract Wi-Fi firmware strictly offline on the host** from the stock `vendor` logical partition inside the pinned `private/stock/flash-staging/super.sparse.img` (read-only, never touching the phone's `EFS`).
+1. **Stock firmware staged offline.** The stock `vendor` logical partition in `private/stock/flash-staging/super.sparse.img` supplied the files under `private/stock/wifi-fw/wifi/`. All 106 files in the private checksum manifest were verified. The staged files include `mx140.bin`, `slsi_reg_database.bin`, `mx140_wlan.hcf`, and `platform.txt` (`leman_s620_g715fn_dualfem`).
 2. **Keep firmware private/ignored** (do not commit proprietary Samsung blobs to git) and install only into the next `SUPER` rootfs image under `/vendor/etc/wifi/`.
 3. **Add minimal userspace packages** (`iproute2`, `wpa_supplicant` or `iwd`, DHCP client, OpenSSH server) once USB NCM internet sharing or a rebuilt `SUPER` image is ready.
 4. **Verify `wlan0` safely** after bringing up `ip link set wlan0 up` and checking `dmesg` / `usb-diag` `NET=wlan0:up`.

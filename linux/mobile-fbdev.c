@@ -163,11 +163,15 @@ close_fb:
 #ifdef MOBILE_FBDEV_PID1
 #include "usb-diag.h"
 #include "cache-probe.h"
+#include <arpa/inet.h>
 #include <dirent.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 
@@ -215,8 +219,53 @@ static int write_attr(const char *path, const char *value)
     return n == (ssize_t)len ? 0 : -1;
 }
 
-static int bind_cdc_acm(const char *controller)
+static int read_attr(const char *path, char *buf, size_t cap)
 {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    ssize_t n = read(fd, buf, cap - 1);
+    close(fd);
+    if (n <= 0)
+        return -1;
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' '))
+        --n;
+    buf[n] = '\0';
+    return n > 0 ? 0 : -1;
+}
+
+static int configure_usb_net(const char *ifname, const char *ip, const char *mask)
+{
+    int sock = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (sock < 0)
+        return -1;
+    struct ifreq ifr;
+    memset(&ifr, 0, sizeof ifr);
+    snprintf(ifr.ifr_name, IFNAMSIZ, "%s", ifname);
+
+    struct sockaddr_in *addr = (struct sockaddr_in *)&ifr.ifr_addr;
+    addr->sin_family = AF_INET;
+    if (inet_pton(AF_INET, ip, &addr->sin_addr) != 1 || ioctl(sock, SIOCSIFADDR, &ifr) != 0) {
+        close(sock);
+        return -1;
+    }
+    if (inet_pton(AF_INET, mask, &addr->sin_addr) != 1 || ioctl(sock, SIOCSIFNETMASK, &ifr) != 0) {
+        close(sock);
+        return -1;
+    }
+    if (ioctl(sock, SIOCGIFFLAGS, &ifr) != 0) {
+        close(sock);
+        return -1;
+    }
+    ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
+    int rc = ioctl(sock, SIOCSIFFLAGS, &ifr);
+    close(sock);
+    return rc;
+}
+
+static int bind_usb_gadget(const char *controller, int *ncm_enabled)
+{
+    *ncm_enabled = 0;
     if (mkdir("/config", 0700) ||
         mount("configfs", "/config", "configfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) ||
         mkdir("/config/usb_gadget/status", 0700) ||
@@ -232,11 +281,47 @@ static int bind_cdc_acm(const char *controller)
         mkdir("functions/acm.usb0", 0700) ||
         symlink("/config/usb_gadget/status/functions/acm.usb0", "configs/c.1/acm.usb0"))
         return -1;
+
+    // Optional composite CDC NCM alongside ACM (never allowed to block ACM).
+    // On Samsung Exynos 4.14 (f_ncm.c), ncm_alloc_inst() leaves opts->net = NULL
+    // until ncm_bind() runs during UDC bind; writing dev_addr/host_addr before
+    // binding UDC triggers a NULL dereference in gether_set_dev_addr() and panics.
+    if (mkdir("functions/ncm.usb0", 0700) == 0) {
+        if (symlink("/config/usb_gadget/status/functions/ncm.usb0", "configs/c.1/ncm.usb0") == 0 &&
+            write_attr("bDeviceClass", "0xef") == 0 &&
+            write_attr("bDeviceSubClass", "0x02") == 0 &&
+            write_attr("bDeviceProtocol", "0x01") == 0 &&
+            write_attr("idProduct", "0xa4a9") == 0) {
+            *ncm_enabled = 1;
+        } else {
+            unlink("configs/c.1/ncm.usb0");
+            rmdir("functions/ncm.usb0");
+            write_attr("bDeviceClass", "2");
+            write_attr("bDeviceSubClass", "0");
+            write_attr("bDeviceProtocol", "0");
+            write_attr("idProduct", "0xa4a7");
+        }
+    }
+
     char path[128];
     snprintf(path, sizeof path, "/sys/class/udc/%s", controller);
     for (int i = 0; i < 10; ++i) {
-        if (access(path, F_OK) == 0)
-            return write_attr("UDC", controller);
+        if (access(path, F_OK) == 0) {
+            if (write_attr("UDC", controller) == 0)
+                return 0;
+            if (*ncm_enabled) {
+                // Fall back to pure ACM if the composite bind is rejected.
+                unlink("configs/c.1/ncm.usb0");
+                rmdir("functions/ncm.usb0");
+                write_attr("bDeviceClass", "2");
+                write_attr("bDeviceSubClass", "0");
+                write_attr("bDeviceProtocol", "0");
+                write_attr("idProduct", "0xa4a7");
+                *ncm_enabled = 0;
+                return write_attr("UDC", controller);
+            }
+            return -1;
+        }
         sleep(1);
     }
     return -1;
@@ -250,8 +335,29 @@ static void start_usb_diag(const char *controller)
         return;
     }
     if (child == 0) {
-        int bound = bind_cdc_acm(controller) == 0;
-        log_status(bound ? "MOBILE_USB_BOUND" : "MOBILE_USB_UNAVAILABLE");
+        int ncm_enabled = 0;
+        int bound = bind_usb_gadget(controller, &ncm_enabled) == 0;
+        log_status(bound ? (ncm_enabled ? "MOBILE_USB_BOUND_NCM" : "MOBILE_USB_BOUND")
+                         : "MOBILE_USB_UNAVAILABLE");
+        if (bound && ncm_enabled) {
+            char ifname[IFNAMSIZ] = {0};
+            if (read_attr("functions/ncm.usb0/ifname", ifname, sizeof ifname) == 0) {
+                int ok = 0;
+                for (int i = 0; i < 5; ++i) {
+                    if (configure_usb_net(ifname, "10.15.19.82", "255.255.255.0") == 0) {
+                        ok = 1;
+                        break;
+                    }
+                    sleep(1);
+                }
+                char msg[96];
+                snprintf(msg, sizeof msg, ok ? "MOBILE_NCM_UP %s=10.15.19.82/24"
+                                             : "MOBILE_NCM_FAILED %s", ifname);
+                log_status(msg);
+            } else {
+                log_status("MOBILE_NCM_NO_IFNAME");
+            }
+        }
         if (bound) {
             for (int i = 0; i < 20; ++i) {
                 int gs = open("/dev/ttyGS0", O_RDWR | O_NOCTTY | O_CLOEXEC);

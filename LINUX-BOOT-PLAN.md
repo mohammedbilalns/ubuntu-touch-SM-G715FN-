@@ -383,4 +383,21 @@ Trial 12–16 authorizations are spent.
   - The RAM `usb-diag` child stayed alive on its original root so `diag` and button-free `reboot-download` remain available uninterrupted.
   - The owner confirmed the **System** screen displays **`Ubuntu 22.04.5 LTS (SUPER)`**.
 
-Trial 17 authorizations are spent. The phone is running Trial 17 (`244b6f39…`) on USB power with PID 1 executing directly from the verified read-only `6.19 GiB` `SUPER` (`sda25`) rootfs. `CACHE`, `USERDATA`, `METADATA`, `DTBO`, `RECOVERY`, `VBMETA`, and `PIT` remain untouched.
+Trial 17 authorizations are spent.
+
+### Eighteenth physical BOOT trial — composite ACM+NCM `f_ncm.c` NULL-deref boot loop; restored Trial 17 (2026-12-28)
+
+- **Attempt:** Flashed `BOOT` only (`private/stock/trial-ncm-18/mobile-diag.host-only.img`, `308d252c482429c60bcc56ca0147c2a9a15e91092974f828de1762ae90902d49`, `61,865,984` B) adding `functions/ncm.usb0` alongside `acm.usb0`. The phone looped into the boot screen repeatedly and never enumerated USB.
+- **Root cause confirmed in kernel source:** In Samsung's Exynos 4.14 `drivers/usb/gadget/function/f_ncm.c`, `ncm_alloc_inst()` leaves `opts->net = NULL` until `ncm_bind()` calls `gether_setup_name_default("ncm")` during `UDC` bind. Trial 18 wrote `functions/ncm.usb0/dev_addr` before binding `UDC`, triggering a NULL dereference (`netdev_priv(NULL)`) inside `gether_set_dev_addr()` (`u_ether.c`) under `oops=panic`.
+- **Clean restoration:** After the owner re-entered Download Mode on port `3-5` (`04e8:685d`, AC online), restoring known-good Trial 17 `BOOT` (`244b6f39…`, `--no-reboot`, `EXIT_CODE=0`) and restarting via `close-pc-screen --resume` booted straight back to `0525:a4a7` (`/dev/ttyACM0`) at +29.3 s (`SUPER` untouched).
+- **Host fix prepared (Trial 19, `9a9464f3…`):** Removed pre-bind `dev_addr`/`host_addr` writes in `linux/mobile-fbdev.c` so `gether_setup_name_default("ncm")` initializes `ncm0` and random locally administered MAC addresses safely during `UDC` bind.
+
+Trial 18 and restoration authorizations are spent.
+
+### Nineteenth physical BOOT trial — ACM+NCM enumeration verified, IPv4 unresolved (2026-12-28)
+
+- The `BOOT`-only image (`9a9464f37a83cabcb71db5fc708b54f01ffb8ac3efd0d7e44041bb0c5e4f0f20`, `61,865,984` bytes) transferred successfully with `--no-reboot`. The separate startup succeeded. `SUPER` was left intact.
+- USB enumerated after 27.3 s as `0525:a4a9` (`XCover Pro Linux PID 1`). The host saw both `/dev/ttyACM0` and a USB Ethernet interface bound to `cdc_ncm` with carrier present.
+- The owner's ACM report showed `MOBILE_USB_BOUND_NCM`, `MOBILE_NCM_UP ncm0=10.15.19.82/24`, `MOBILE_DIAG_SERVING`, `SUPER_STATUS=verified-ro(sda25)`, and `PID1_EXE=/mnt/super/usr/sbin/mobile-fbdev`.
+- IPv4 pings from `10.15.19.100/24` to `10.15.19.82` failed with `Destination Host Unreachable`. The host reproduced this twice using a temporary static NetworkManager profile bound to the USB interface. The on-link route was present, ARP reached `FAILED`, and the host RX packet counter stayed at 2 while TX increased. The temporary profile was removed. IPv4 traffic is still unverified and the failing layer is undetermined.
+- The handset is still enumerated in native Linux with the Trial 19 composite gadget. The Trial 19 authorization is spent.
