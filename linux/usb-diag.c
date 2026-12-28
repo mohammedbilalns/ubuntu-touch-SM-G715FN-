@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0
 // Read-only diagnostics over USB CDC ACM (/dev/ttyGS0). No shell, no block opens.
 #include "usb-diag.h"
+#include <arpa/inet.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <linux/reboot.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/ioctl.h>
+#include <sys/klog.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <termios.h>
@@ -208,6 +213,114 @@ static void emit_net_interfaces(int out)
     closedir(dir);
 }
 
+static void emit_ncm_stats(int out, const char *ifname)
+{
+    if (!ifname || !ifname[0])
+        return;
+    static const char *const props[] = { "mtu", "carrier", "operstate", "address" };
+    for (unsigned i = 0; i < sizeof props / sizeof props[0]; ++i) {
+        char path[320], value[64];
+        if (snprintf(path, sizeof path, "/sys/class/net/%s/%s",
+                     ifname, props[i]) >= (int)sizeof path)
+            continue;
+        int n = read_text_file(path, value, sizeof value);
+        if (n > 0) {
+            sanitize_line(value, (size_t)n);
+            dprintf(out, "NCM_INFO=%s.%s:%s\n", ifname, props[i], value);
+        }
+    }
+    static const char *const sysctls[] = { "arp_ignore", "arp_filter", "rp_filter" };
+    for (unsigned i = 0; i < sizeof sysctls / sizeof sysctls[0]; ++i) {
+        char path[320], value[32];
+        if (snprintf(path, sizeof path, "/proc/sys/net/ipv4/conf/%s/%s",
+                     ifname, sysctls[i]) >= (int)sizeof path)
+            continue;
+        int n = read_text_file(path, value, sizeof value);
+        if (n > 0) {
+            sanitize_line(value, (size_t)n);
+            dprintf(out, "NCM_INFO=%s.%s:%s\n", ifname, sysctls[i], value);
+        }
+    }
+    int sock = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (sock >= 0) {
+        struct ifreq ifr;
+        memset(&ifr, 0, sizeof ifr);
+        snprintf(ifr.ifr_name, IFNAMSIZ, "%s", ifname);
+        if (ioctl(sock, SIOCGIFFLAGS, &ifr) == 0)
+            dprintf(out, "NCM_INFO=%s.flags:0x%x\n", ifname, (unsigned)ifr.ifr_flags);
+        if (ioctl(sock, SIOCGIFADDR, &ifr) == 0) {
+            char ip[INET_ADDRSTRLEN] = {0};
+            struct sockaddr_in *sin = (struct sockaddr_in *)&ifr.ifr_addr;
+            if (inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof ip))
+                dprintf(out, "NCM_INFO=%s.ip:%s\n", ifname, ip);
+        }
+        close(sock);
+    }
+    static const char *const counters[] = {
+        "rx_packets", "rx_bytes", "rx_errors", "rx_dropped",
+        "rx_length_errors", "rx_over_errors",
+        "tx_packets", "tx_bytes", "tx_errors", "tx_dropped", "tx_carrier_errors",
+    };
+    for (unsigned i = 0; i < sizeof counters / sizeof counters[0]; ++i) {
+        char path[320], value[32];
+        if (snprintf(path, sizeof path, "/sys/class/net/%s/statistics/%s",
+                     ifname, counters[i]) >= (int)sizeof path)
+            continue;
+        int n = read_text_file(path, value, sizeof value);
+        if (n > 0) {
+            sanitize_line(value, (size_t)n);
+            dprintf(out, "NCM_STATS=%s.%s:%s\n", ifname, counters[i], value);
+        }
+    }
+}
+
+static int klog_matches_ncm(const char *line)
+{
+    static const char *const terms[] = {
+        "ncm", "rndis", "RNDIS", "u_ether", "usb:", "NTH", "NDP", "dgram", "Dropped",
+        "tx err", "rx length", "rx_submit", "OUT size", "Bad index",
+        "Bad CRC", "force short", "MaxDatagram", "gether", "dwc3",
+    };
+    for (unsigned i = 0; i < sizeof terms / sizeof terms[0]; ++i) {
+        if (strstr(line, terms[i]) != NULL)
+            return 1;
+    }
+    return 0;
+}
+
+static void emit_ncm_klog(int out)
+{
+    int sz = klogctl(10 /* SYSLOG_ACTION_SIZE_BUFFER */, NULL, 0);
+    if (sz <= 0)
+        return;
+    if (sz > 262144)
+        sz = 262144;
+    char *buf = malloc((size_t)sz + 1);
+    if (!buf)
+        return;
+    int n = klogctl(3 /* SYSLOG_ACTION_READ_ALL */, buf, sz);
+    if (n > 0) {
+        buf[n] = '\0';
+        enum { MAX_LINES = 24 };
+        char *matches[MAX_LINES];
+        size_t count = 0;
+        char *save = NULL;
+        for (char *line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+            if (!klog_matches_ncm(line))
+                continue;
+            sanitize_line(line, strlen(line));
+            if (strlen(line) > 200)
+                line[200] = '\0';
+            matches[count % MAX_LINES] = line;
+            ++count;
+        }
+        size_t start = count > MAX_LINES ? count - MAX_LINES : 0;
+        for (size_t i = start; i < count; ++i)
+            dprintf(out, "NCM_KLOG=%s\n", matches[i % MAX_LINES]);
+    }
+    free(buf);
+}
+
 static void emit_ufs_parts(int out)
 {
     // Read-only sysfs metadata only. Never open /dev/sd* or any block device.
@@ -345,7 +458,7 @@ static void emit_pid1_root_info(int out)
     }
 }
 
-int usb_diag_write_report(int fd)
+int usb_diag_write_report(int fd, const char *ncm_ifname)
 {
     if (fd < 0)
         return -1;
@@ -365,6 +478,12 @@ int usb_diag_write_report(int fd)
     emit_input_names(fd);
     emit_power_supplies(fd);
     emit_net_interfaces(fd);
+    emit_ncm_stats(fd, ncm_ifname);
+    if (is_xcoverpro_handset() && ncm_ifname && ncm_ifname[0]) {
+        emit_multiline_bounded(fd, "NCM_ROUTE", "/proc/net/route", 8);
+        emit_multiline_bounded(fd, "NCM_ARP", "/proc/net/arp", 8);
+        emit_ncm_klog(fd);
+    }
     emit_ufs_parts(fd);
     emit_file_line(fd, "SUPER_STATUS", "/super.status");
     emit_pid1_root_info(fd);
@@ -426,7 +545,42 @@ static void handle_set_time(int fd, const char *arg)
     dprintf(fd, "OK time-set %lld\n", epoch);
 }
 
-int usb_diag_serve_fd(int fd)
+static void handle_ncm_tx_test(int fd, const char *ifname)
+{
+    if (!is_xcoverpro_handset()) {
+        dprintf(fd, "ERR ncm-tx-test refused (not SM-G715FN)\n");
+        return;
+    }
+    if (!ifname || !ifname[0]) {
+        dprintf(fd, "ERR ncm-tx-test unavailable (no ncm iface)\n");
+        return;
+    }
+    int sock = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (sock < 0) {
+        dprintf(fd, "ERR ncm-tx-test socket(%d)\n", errno);
+        return;
+    }
+    int yes = 1;
+    setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &yes, sizeof yes);
+    setsockopt(sock, SOL_SOCKET, SO_BINDTODEVICE, ifname, (socklen_t)strlen(ifname) + 1);
+    struct sockaddr_in dst = {0};
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(49999);
+    inet_pton(AF_INET, "10.15.19.255", &dst.sin_addr);
+    int sent = 0, last_err = 0;
+    for (int i = 0; i < 6; ++i) {
+        char payload[32];
+        int len = snprintf(payload, sizeof payload, "XCOVER_NCM_TX_%d\n", i);
+        if (sendto(sock, payload, (size_t)len, 0, (struct sockaddr *)&dst, sizeof dst) == len)
+            ++sent;
+        else
+            last_err = errno;
+    }
+    close(sock);
+    dprintf(fd, "OK ncm-tx-test sent=%d err=%d\n", sent, last_err);
+}
+
+int usb_diag_serve_fd(int fd, const char *ncm_ifname)
 {
     struct termios tty;
     if (tcgetattr(fd, &tty) == 0) {
@@ -450,13 +604,15 @@ int usb_diag_serve_fd(int fd)
                 continue;
             line[pos] = '\0';
             if (strcmp(line, "diag") == 0)
-                usb_diag_write_report(fd);
+                usb_diag_write_report(fd, ncm_ifname);
             else if (strcmp(line, "reboot-download") == 0)
                 handle_reboot_download(fd);
             else if (strncmp(line, "set-time ", 9) == 0)
                 handle_set_time(fd, line + 9);
+            else if (strcmp(line, "ncm-tx-test") == 0)
+                handle_ncm_tx_test(fd, ncm_ifname);
             else
-                dprintf(fd, "ERR unknown command (send: diag | set-time <epoch> | reboot-download)\n");
+                dprintf(fd, "ERR unknown command (send: diag | set-time <epoch> | ncm-tx-test | reboot-download)\n");
             pos = 0;
         } else if (pos + 1 < sizeof line) {
             line[pos++] = (char)ch;
@@ -474,7 +630,7 @@ int main(int argc, char **argv)
             sleep(1);
             continue;
         }
-        usb_diag_serve_fd(fd);
+        usb_diag_serve_fd(fd, NULL);
         close(fd);
     }
 }

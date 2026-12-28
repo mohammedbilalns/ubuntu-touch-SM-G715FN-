@@ -282,20 +282,25 @@ static int bind_usb_gadget(const char *controller, int *ncm_enabled)
         symlink("/config/usb_gadget/status/functions/acm.usb0", "configs/c.1/acm.usb0"))
         return -1;
 
-    // Optional composite CDC NCM alongside ACM (never allowed to block ACM).
-    // On Samsung Exynos 4.14 (f_ncm.c), ncm_alloc_inst() leaves opts->net = NULL
-    // until ncm_bind() runs during UDC bind; writing dev_addr/host_addr before
-    // binding UDC triggers a NULL dereference in gether_set_dev_addr() and panics.
-    if (mkdir("functions/ncm.usb0", 0700) == 0) {
-        if (symlink("/config/usb_gadget/status/functions/ncm.usb0", "configs/c.1/ncm.usb0") == 0 &&
+    // Optional composite RNDIS alongside ACM (never allowed to block ACM).
+    // Samsung's Exynos 4.14 kernel calls gether_alloc_request() during bind()
+    // when gadget->speed == USB_SPEED_UNKNOWN, allocating only DEFAULT_QLEN=2
+    // TX requests. With CONFIG_USB_RNDIS_MULTIPACKET=y (QMULT_DEFAULT=10),
+    // eth_start_xmit() sets req->no_interrupt=1 until tx_qlen == qmult/2 (5),
+    // permanently exhausting all 2 TX requests and deadlocking TX after 2
+    // packets (Trials 19-22). Set qmult=2 before symlinking (refcnt==0) so
+    // qmult/2 == 1 and every TX packet fires tx_complete() immediately.
+    if (mkdir("functions/rndis.usb0", 0700) == 0) {
+        if (write_attr("functions/rndis.usb0/qmult", "2") == 0 &&
+            symlink("/config/usb_gadget/status/functions/rndis.usb0", "configs/c.1/rndis.usb0") == 0 &&
             write_attr("bDeviceClass", "0xef") == 0 &&
             write_attr("bDeviceSubClass", "0x02") == 0 &&
             write_attr("bDeviceProtocol", "0x01") == 0 &&
-            write_attr("idProduct", "0xa4a9") == 0) {
+            write_attr("idProduct", "0xa4aa") == 0) {
             *ncm_enabled = 1;
         } else {
-            unlink("configs/c.1/ncm.usb0");
-            rmdir("functions/ncm.usb0");
+            unlink("configs/c.1/rndis.usb0");
+            rmdir("functions/rndis.usb0");
             write_attr("bDeviceClass", "2");
             write_attr("bDeviceSubClass", "0");
             write_attr("bDeviceProtocol", "0");
@@ -311,8 +316,8 @@ static int bind_usb_gadget(const char *controller, int *ncm_enabled)
                 return 0;
             if (*ncm_enabled) {
                 // Fall back to pure ACM if the composite bind is rejected.
-                unlink("configs/c.1/ncm.usb0");
-                rmdir("functions/ncm.usb0");
+                unlink("configs/c.1/rndis.usb0");
+                rmdir("functions/rndis.usb0");
                 write_attr("bDeviceClass", "2");
                 write_attr("bDeviceSubClass", "0");
                 write_attr("bDeviceProtocol", "0");
@@ -335,13 +340,13 @@ static void start_usb_diag(const char *controller)
         return;
     }
     if (child == 0) {
+        char ifname[IFNAMSIZ] = {0};
         int ncm_enabled = 0;
         int bound = bind_usb_gadget(controller, &ncm_enabled) == 0;
-        log_status(bound ? (ncm_enabled ? "MOBILE_USB_BOUND_NCM" : "MOBILE_USB_BOUND")
+        log_status(bound ? (ncm_enabled ? "MOBILE_USB_BOUND_RNDIS" : "MOBILE_USB_BOUND")
                          : "MOBILE_USB_UNAVAILABLE");
         if (bound && ncm_enabled) {
-            char ifname[IFNAMSIZ] = {0};
-            if (read_attr("functions/ncm.usb0/ifname", ifname, sizeof ifname) == 0) {
+            if (read_attr("functions/rndis.usb0/ifname", ifname, sizeof ifname) == 0) {
                 int ok = 0;
                 for (int i = 0; i < 5; ++i) {
                     if (configure_usb_net(ifname, "10.15.19.82", "255.255.255.0") == 0) {
@@ -351,11 +356,11 @@ static void start_usb_diag(const char *controller)
                     sleep(1);
                 }
                 char msg[96];
-                snprintf(msg, sizeof msg, ok ? "MOBILE_NCM_UP %s=10.15.19.82/24"
-                                             : "MOBILE_NCM_FAILED %s", ifname);
+                snprintf(msg, sizeof msg, ok ? "MOBILE_RNDIS_UP %s=10.15.19.82/24"
+                                             : "MOBILE_RNDIS_FAILED %s", ifname);
                 log_status(msg);
             } else {
-                log_status("MOBILE_NCM_NO_IFNAME");
+                log_status("MOBILE_RNDIS_NO_IFNAME");
             }
         }
         if (bound) {
@@ -364,7 +369,7 @@ static void start_usb_diag(const char *controller)
                 if (gs >= 0) {
                     log_status("MOBILE_DIAG_SERVING");
                     for (;;) {
-                        usb_diag_serve_fd(gs);
+                        usb_diag_serve_fd(gs, ifname);
                         close(gs);
                         sleep(1);
                         gs = open("/dev/ttyGS0", O_RDWR | O_NOCTTY | O_CLOEXEC);

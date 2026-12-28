@@ -401,3 +401,17 @@ Trial 18 and restoration authorizations are spent.
 - The owner's ACM report showed `MOBILE_USB_BOUND_NCM`, `MOBILE_NCM_UP ncm0=10.15.19.82/24`, `MOBILE_DIAG_SERVING`, `SUPER_STATUS=verified-ro(sda25)`, and `PID1_EXE=/mnt/super/usr/sbin/mobile-fbdev`.
 - IPv4 pings from `10.15.19.100/24` to `10.15.19.82` failed with `Destination Host Unreachable`. The host reproduced this twice using a temporary static NetworkManager profile bound to the USB interface. The on-link route was present, ARP reached `FAILED`, and the host RX packet counter stayed at 2 while TX increased. The temporary profile was removed. IPv4 traffic is still unverified and the failing layer is undetermined.
 - The handset is still enumerated in native Linux with the Trial 19 composite gadget. The Trial 19 authorization is spent.
+
+### Twentieth to twenty-third physical BOOT trials — working USB RNDIS IPv4 networking via `qmult=2` (2026-12-28)
+
+- **Root cause found across Trials 20–22:**
+  - **Trial 20** (`f09d2b9593f6508c9290730f1e1bc111c8dc7f39c199c6ef7e07e522325c7951`): Added `NCM_INFO=`, `NCM_STATS=`, and `NCM_KLOG=`. Phone RX worked cleanly (`ncm0.rx_packets=33`, `rx_bytes=5512`, `0` errors/`0` drops, `mtu=8178`, `ip=10.15.19.82`, `carrier=1`), while `tx_packets=0`, `tx_errors=0`, `tx_dropped=0` and host `RX` stayed at `2 pkts / 152 B`.
+  - **Trial 21** (`2e710ded0b41b43218faa35fe46faea8df82c5e8ee6f16570bfd39c07a16f6c4`): Added `NCM_ROUTE=`, `NCM_ARP=`, sysctls, and `--ncm-tx-test`. Confirmed `10.15.19.0/24` route present, `10.15.19.100` resolved in `NCM_ARP`, `arp_ignore=arp_filter=rp_filter=0`, `OK ncm-tx-test sent=6 err=0`, and static-ARP ICMP Echo Requests incremented `ncm0.rx_packets` `33 -> 39` (`+504` B) with `tx_packets=0`.
+  - **Trial 22** (`be2e0f92c0c7e33cc4bb2d709e18f2e2d62d1ea4358c9addc9bb2f052cb34f41`): Switched from `ncm.usb0` to `rndis.usb0` (`0525:a4aa`, `rndis_host`). Hit the exact same `rx_packets=36` / `tx_packets=0` / host `RX=2 pkts / 148 B` signature — ruling out `f_ncm.c`.
+  - **Exact Samsung Exynos 4.14 kernel bug:** Samsung moved `alloc_requests()` out of `gether_connect()` into `gether_alloc_request()` called during `bind()` while `gadget->speed == USB_SPEED_UNKNOWN`, so `qlen()` in `drivers/usb/gadget/function/u_ether.c` allocates only `DEFAULT_QLEN = 2` TX requests. With `CONFIG_USB_RNDIS_MULTIPACKET=y`, `u_ether.h` sets `QMULT_DEFAULT = 10`, so `eth_start_xmit()` sets `req->no_interrupt = 1` until `tx_qlen == qmult/2 (5)`. Because `2 < 5`, packets 1 and 2 transmit to the host with `no_interrupt = 1` (never firing `tx_complete()`, so `tx_packets` stays `0`) and every subsequent packet hits `list_empty(&dev->tx_reqs)` and returns `NETDEV_TX_BUSY` permanently.
+- **Trial 23 — zero-kernel-rebuild fix verified on hardware (`a332ba52006d8b58b53aa95221b406407a38007d4081ff9b116a68785decbab5`):**
+  - Wrote `functions/rndis.usb0/qmult = "2"` **before** symlinking `configs/c.1/rndis.usb0` (`opts->refcnt == 0` in `u_ether_configfs.h`), making `qmult/2 == 1` so every TX packet sets `no_interrupt = 0` and fires `tx_complete()` immediately.
+  - Flashed `BOOT` only (`--no-reboot`, `EXIT_CODE=0`, `SUPER` untouched); `close-pc-screen --resume` exited `0`, and port `3-5` enumerated at `+27 s` as `0525:a4aa` with both `/dev/ttyACM0` (`cdc_acm`) and `enp0s20f0u5i2` (`rndis_host`).
+  - `ping -c 4 10.15.19.82` from `10.15.19.100/24` succeeded with **0% packet loss (`4/4`, RTT `0.373 / 0.642 / 0.994 ms`)**, `10.15.19.82 REACHABLE`, and `RX: 13 packets / 908 B`, `0` errors, `0` dropped.
+
+Trials 20–23 authorizations are spent.

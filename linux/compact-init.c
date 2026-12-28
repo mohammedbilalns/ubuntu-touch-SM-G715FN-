@@ -158,7 +158,7 @@ static void start_indicator(const char *controller)
                 if (gs >= 0) {
                     log_status("COMPACT_DIAG_SERVING");
                     for (;;) {
-                        usb_diag_serve_fd(gs);
+                        usb_diag_serve_fd(gs, NULL);
                         close(gs);
                         sleep(1);
                         gs = open("/dev/ttyGS0", O_RDWR | O_NOCTTY | O_CLOEXEC);

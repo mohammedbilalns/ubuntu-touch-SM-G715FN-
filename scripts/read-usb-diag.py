@@ -44,6 +44,8 @@ def main():
                         help="explicitly request warm reboot to Samsung Download Mode (SM-G715FN only)")
     parser.add_argument("--sync-time", action="store_true",
                         help="set the phone's RAM clock to the host's current UTC epoch (SM-G715FN only)")
+    parser.add_argument("--ncm-tx-test", action="store_true",
+                        help="send 6 UDP broadcast probe packets over ncm0 (SM-G715FN only)")
     parser.add_argument("--timeout", type=float, default=5.0)
     args = parser.parse_args()
     if not args.device:
@@ -58,6 +60,10 @@ def main():
         reply = send_command(str(path), f"set-time {epoch}", b"\n", timeout=args.timeout)
         print(reply, end="")
         return 0 if "OK time-set" in reply else 1
+    if args.ncm_tx_test:
+        reply = send_command(str(path), "ncm-tx-test", b"\n", timeout=args.timeout)
+        print(reply, end="")
+        return 0 if "OK ncm-tx-test" in reply else 1
     if args.reboot_download:
         reply = send_command(str(path), "reboot-download", b"\n", timeout=args.timeout)
         print(reply, end="")
