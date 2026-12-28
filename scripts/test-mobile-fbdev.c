@@ -43,6 +43,11 @@ int main(void)
     assert(mobile_fbdev_scale_coord(FB_H - 1, FB_H, MOBILE_H) == MOBILE_H - 1);
     assert(mobile_fbdev_scale_coord(FB_H + 10, FB_H, MOBILE_H) == MOBILE_H - 1);
 
+    // Verify ABGR (r=0, g=8, b=16) packing for Exynos DPU20 fb0.
+    mobile_fbdev_blit2x_fmt(src, dst, 0, 8, 16);
+    assert(dst[0] == 0xff563412u);
+    assert(dst[(size_t)(FB_H - 1) * FB_W + (FB_W - 1)] == 0xffb4ef94u);
+
     free(dst);
     free(src);
     puts("PASS mobile-fbdev 2x blit and touch coordinate scaling");

@@ -14,15 +14,16 @@ _Static_assert((int)FB_W == (int)WIDTH && (int)FB_H == (int)HEIGHT,
                "fbdev dimensions must match touch.h");
 _Static_assert(FB_W == 2 * MOBILE_W && FB_H == 2 * MOBILE_H, "expected exact 2x scale");
 
-void mobile_fbdev_blit2x(const unsigned char src[MOBILE_H][MOBILE_W][3], uint32_t *dst)
+void mobile_fbdev_blit2x_fmt(const unsigned char src[MOBILE_H][MOBILE_W][3], uint32_t *dst,
+                             unsigned r_shift, unsigned g_shift, unsigned b_shift)
 {
     for (int y = 0; y < MOBILE_H; ++y) {
         uint32_t *row0 = dst + (size_t)(2 * y) * FB_W;
         uint32_t *row1 = row0 + FB_W;
         for (int x = 0; x < MOBILE_W; ++x) {
             const unsigned char *p = src[y][x];
-            uint32_t px = 0xff000000u | ((uint32_t)p[0] << 16) |
-                          ((uint32_t)p[1] << 8) | (uint32_t)p[2];
+            uint32_t px = 0xff000000u | ((uint32_t)p[0] << r_shift) |
+                          ((uint32_t)p[1] << g_shift) | ((uint32_t)p[2] << b_shift);
             size_t dx = (size_t)(2 * x);
             row0[dx] = px;
             row0[dx + 1] = px;
@@ -30,6 +31,11 @@ void mobile_fbdev_blit2x(const unsigned char src[MOBILE_H][MOBILE_W][3], uint32_
             row1[dx + 1] = px;
         }
     }
+}
+
+void mobile_fbdev_blit2x(const unsigned char src[MOBILE_H][MOBILE_W][3], uint32_t *dst)
+{
+    mobile_fbdev_blit2x_fmt(src, dst, 16, 8, 0);
 }
 
 int mobile_fbdev_scale_coord(int raw, int raw_max, int logical_max)
@@ -80,8 +86,12 @@ int mobile_fbdev_run(void (*render_cb)(void),
     if (pixels == MAP_FAILED)
         goto close_fb;
 
+    // SM-G715FN Exynos DPU20 physically scans out R,G,B,A (0xffBBGGRR on LE) even when
+    // fb_var_screeninfo reports 16/8/0; boot-status missed it because R==B in grey/mint.
+    const unsigned r_shift = 0, g_shift = 8, b_shift = 16;
+
     render_cb();
-    mobile_fbdev_blit2x(src, pixels);
+    mobile_fbdev_blit2x_fmt(src, pixels, r_shift, g_shift, b_shift);
     v.yoffset = 0;
     v.activate = FB_ACTIVATE_NOW;
     failed = ioctl(fd, FBIOPAN_DISPLAY, &v) < 0 ? 7 : 0;
@@ -107,7 +117,7 @@ int mobile_fbdev_run(void (*render_cb)(void),
                 tap_cb(mobile_fbdev_scale_coord(tx, WIDTH, MOBILE_W),
                        mobile_fbdev_scale_coord(ty, HEIGHT, MOBILE_H));
                 render_cb();
-                mobile_fbdev_blit2x(src, pixels);
+                mobile_fbdev_blit2x_fmt(src, pixels, r_shift, g_shift, b_shift);
                 if (ioctl(fd, FBIOPAN_DISPLAY, &v) < 0) {
                     failed = 7;
                     break;
@@ -129,3 +139,147 @@ close_fb:
     }
     return failed;
 }
+
+#ifdef MOBILE_FBDEV_PID1
+#include "usb-diag.h"
+#include <dirent.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+
+static void log_status(const char *msg)
+{
+    static const char *const paths[] = {"/boot.log", "/dev/kmsg", "/dev/console"};
+    for (unsigned i = 0; i < 3; ++i) {
+        int flags = O_WRONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK;
+        int fd = open(paths[i], flags | (i == 0 ? O_CREAT | O_APPEND : 0), 0600);
+        if (fd >= 0) {
+            dprintf(fd, "xcover: %s\n", msg);
+            close(fd);
+        }
+    }
+}
+
+static _Noreturn void hold(const char *msg)
+{
+    log_status(msg);
+    for (;;) {
+        if (wait(NULL) < 0 && errno == ECHILD)
+            sleep(60);
+    }
+}
+
+static int dt_matches(const char *path, const char *expected)
+{
+    char buf[128];
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    ssize_t n = read(fd, buf, sizeof buf);
+    close(fd);
+    return n == (ssize_t)strlen(expected) + 1 && !memcmp(buf, expected, (size_t)n);
+}
+
+static int write_attr(const char *path, const char *value)
+{
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    size_t len = strlen(value);
+    ssize_t n = write(fd, value, len);
+    close(fd);
+    return n == (ssize_t)len ? 0 : -1;
+}
+
+static int bind_cdc_acm(const char *controller)
+{
+    if (mkdir("/config", 0700) ||
+        mount("configfs", "/config", "configfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) ||
+        mkdir("/config/usb_gadget/status", 0700) ||
+        chdir("/config/usb_gadget/status") ||
+        write_attr("idVendor", "0x0525") ||
+        write_attr("idProduct", "0xa4a7") ||
+        write_attr("bDeviceClass", "2") ||
+        mkdir("strings/0x409", 0700) ||
+        write_attr("strings/0x409/manufacturer", "Linux") ||
+        write_attr("strings/0x409/product", "XCover Pro Linux PID 1") ||
+        mkdir("configs/c.1", 0700) ||
+        write_attr("configs/c.1/MaxPower", "500") ||
+        mkdir("functions/acm.usb0", 0700) ||
+        symlink("/config/usb_gadget/status/functions/acm.usb0", "configs/c.1/acm.usb0"))
+        return -1;
+    char path[128];
+    snprintf(path, sizeof path, "/sys/class/udc/%s", controller);
+    for (int i = 0; i < 10; ++i) {
+        if (access(path, F_OK) == 0)
+            return write_attr("UDC", controller);
+        sleep(1);
+    }
+    return -1;
+}
+
+static void start_usb_diag(const char *controller)
+{
+    pid_t child = fork();
+    if (child < 0) {
+        log_status("MOBILE_USB_UNAVAILABLE");
+        return;
+    }
+    if (child == 0) {
+        int bound = bind_cdc_acm(controller) == 0;
+        log_status(bound ? "MOBILE_USB_BOUND" : "MOBILE_USB_UNAVAILABLE");
+        if (bound) {
+            for (int i = 0; i < 20; ++i) {
+                int gs = open("/dev/ttyGS0", O_RDWR | O_NOCTTY | O_CLOEXEC);
+                if (gs >= 0) {
+                    log_status("MOBILE_DIAG_SERVING");
+                    for (;;) {
+                        usb_diag_serve_fd(gs);
+                        close(gs);
+                        sleep(1);
+                        gs = open("/dev/ttyGS0", O_RDWR | O_NOCTTY | O_CLOEXEC);
+                        if (gs < 0)
+                            break;
+                    }
+                }
+                sleep(1);
+            }
+            log_status("MOBILE_DIAG_UNAVAILABLE");
+        }
+        _exit(0);
+    }
+}
+
+int mobile_fbdev_pid1_run(void (*render_cb)(void),
+                          const unsigned char src[MOBILE_H][MOBILE_W][3],
+                          void (*tap_cb)(int x, int y))
+{
+    if (getpid() != 1)
+        return 1;
+    if (mount("devtmpfs", "/dev", "devtmpfs", MS_NOSUID, NULL) ||
+        mount("proc", "/proc", "proc", MS_NOSUID | MS_NODEV, NULL) ||
+        mount("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_RDONLY, NULL))
+        hold("MOBILE_FAILED virtual mounts");
+    log_status("MOBILE_READY PID=1");
+    signal(SIGCHLD, SIG_IGN);
+    int handset = dt_matches("/proc/device-tree/model",
+                             "Samsung XCOVERPRO EUR OPEN REV02 based on Exynos9611");
+    if (dt_matches("/proc/device-tree/compatible", "test,headless"))
+        start_usb_diag("dummy_udc.0");
+    else if (handset)
+        start_usb_diag("13200000.dwc3");
+    for (int i = 0; i < 15; ++i) {
+        if (access("/dev/fb0", F_OK) == 0)
+            break;
+        sleep(1);
+    }
+    errno = 0;
+    int rc = mobile_fbdev_run(render_cb, src, tap_cb, log_status);
+    char msg[96];
+    snprintf(msg, sizeof msg, "MOBILE_NO_DISPLAY rc=%d errno=%d", rc, errno);
+    hold(msg);
+}
+#endif

@@ -6,10 +6,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
+#include <linux/reboot.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <termios.h>
 #include <unistd.h>
@@ -98,9 +100,12 @@ static void emit_fb0(int out)
     struct fb_fix_screeninfo fix;
     struct fb_var_screeninfo var;
     if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) == 0 && ioctl(fd, FBIOGET_VSCREENINFO, &var) == 0) {
-        dprintf(out, "FB0=%ux%u virt=%ux%u bpp=%u line=%u smem=%u\n",
+        dprintf(out, "FB0=%ux%u virt=%ux%u bpp=%u line=%u smem=%u rgb=%u/%u,%u/%u,%u/%u\n",
                 var.xres, var.yres, var.xres_virtual, var.yres_virtual,
-                var.bits_per_pixel, fix.line_length, fix.smem_len);
+                var.bits_per_pixel, fix.line_length, fix.smem_len,
+                var.red.offset, var.red.length,
+                var.green.offset, var.green.length,
+                var.blue.offset, var.blue.length);
     } else {
         dprintf(out, "FB0=ioctl_error(%d)\n", errno);
     }
@@ -244,6 +249,34 @@ int usb_diag_write_report(int fd)
     return 0;
 }
 
+static int is_xcoverpro_handset(void)
+{
+    static const char expected[] = "Samsung XCOVERPRO EUR OPEN REV02 based on Exynos9611";
+    char buf[128];
+    int fd = open("/proc/device-tree/model", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0)
+        return 0;
+    ssize_t n = read(fd, buf, sizeof buf);
+    close(fd);
+    return n == (ssize_t)sizeof expected && memcmp(buf, expected, sizeof expected) == 0;
+}
+
+static void handle_reboot_download(int fd)
+{
+    if (!is_xcoverpro_handset()) {
+        dprintf(fd, "ERR reboot-download refused (not SM-G715FN)\n");
+        return;
+    }
+    dprintf(fd, "OK rebooting-to-download\n");
+    tcdrain(fd);
+    sync();
+    // Warm-reboot via drivers/samsung/sec_reboot.c ("download") with no buttons needed.
+    static char arg[] = "download";
+    syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+            LINUX_REBOOT_CMD_RESTART2, arg);
+    dprintf(fd, "ERR reboot-download failed (%d)\n", errno);
+}
+
 int usb_diag_serve_fd(int fd)
 {
     struct termios tty;
@@ -269,8 +302,10 @@ int usb_diag_serve_fd(int fd)
             line[pos] = '\0';
             if (strcmp(line, "diag") == 0)
                 usb_diag_write_report(fd);
+            else if (strcmp(line, "reboot-download") == 0)
+                handle_reboot_download(fd);
             else
-                dprintf(fd, "ERR unknown command (send: diag)\n");
+                dprintf(fd, "ERR unknown command (send: diag | reboot-download)\n");
             pos = 0;
         } else if (pos + 1 < sizeof line) {
             line[pos++] = (char)ch;

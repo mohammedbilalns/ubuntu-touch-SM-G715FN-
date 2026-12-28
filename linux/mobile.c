@@ -55,8 +55,14 @@ static void clock_label(void)
         center(W/2, 262, BODY, ink, date);
         center(W/2, 304, SMALL, ink, twelve ? (t->tm_hour < 12 ? "AM  UTC" : "PM  UTC") : "UTC");
     } else {
-        text(MARGIN, 39, LABEL, ink, hour);
-        text(MARGIN + measure(LABEL, hour) + 12, 39, SMALL, dim,
+#ifdef MOBILE_FBDEV
+        /* Clear the SM-G715FN top-left punch-hole camera cutout. */
+        int status_x = 68;
+#else
+        int status_x = MARGIN;
+#endif
+        text(status_x, 39, LABEL, ink, hour);
+        text(status_x + measure(LABEL, hour) + 12, 39, SMALL, dim,
              twelve ? (t->tm_hour < 12 ? "AM UTC" : "PM UTC") : "UTC");
         right(W-MARGIN, 39, SMALL, dim, "Ubuntu");
     }
@@ -99,10 +105,22 @@ static void heading(const char *s)
     text(MARGIN, 208, HEAD, ink, s);
 }
 
+#ifdef MOBILE_FBDEV
+#define NOTES_CLEAR_COPY "Rebooting clears all notes."
+#define EDITOR_CLEAR_COPY "RAM only, clears on reboot"
+#define SETTINGS_CLEAR_COPY "Settings reset on reboot."
+#define RUNTIME_COPY "Running on SM-G715FN"
+#else
+#define NOTES_CLEAR_COPY "Closing the VM clears all notes."
+#define EDITOR_CLEAR_COPY "Cleared when the VM closes"
+#define SETTINGS_CLEAR_COPY "Settings reset when the VM closes."
+#define RUNTIME_COPY "Running in QEMU"
+#endif
+
 static void list(void)
 {
     heading("Notes");
-    text(MARGIN, 258, BODY, dim, "Closing the VM clears all notes.");
+    text(MARGIN, 258, BODY, dim, NOTES_CLEAR_COPY);
     for (int i = 0; i < count; i++) {
         int y = 310 + 107*i, width = 0, j = 0;
         char line1[128], summary[40];
@@ -231,7 +249,7 @@ static void editor(void)
             stroke(xx+12, 711-5*sign, xx, 711+6*sign, 4, c);
             target(xx-42, 678, 84, 65, i ? DOWN : UP, 0);
         }
-    } else right(W-MARGIN, 718, SMALL, dim, "Cleared when the VM closes");
+    } else right(W-MARGIN, 718, SMALL, dim, EDITOR_CLEAR_COPY);
     keyboard();
 }
 
@@ -248,7 +266,7 @@ static void preferences(void)
         rect(MARGIN, y+56, W-2*MARGIN, 1, 0, line);
     }
     text(MARGIN, 556, large ? LARGE : BODY, dim, "This is how your note will look.");
-    text(MARGIN, 1054, SMALL, dim, "Settings reset when the VM closes.");
+    text(MARGIN, 1054, SMALL, dim, SETTINGS_CLEAR_COPY);
 }
 
 static void system_info(void)
@@ -270,7 +288,7 @@ static void system_info(void)
         text(MARGIN, y+42, BOLD, ink, values[i]);
         rect(MARGIN, y+74, W-2*MARGIN, 1, 0, line);
     }
-    text(MARGIN, 1054, BODY, mint, "Running in QEMU");
+    text(MARGIN, 1054, BODY, mint, RUNTIME_COPY);
 }
 
 static void render(void)
@@ -400,9 +418,13 @@ static void tap(int x, int y)
 
 int main(int argc, char **argv)
 {
-    release = argc == 2 ? argv[1] : "Ubuntu 22.04";
+    release = argc == 2 ? argv[1] : "Ubuntu 22.04.5 LTS";
     dawn();
+#ifdef MOBILE_FBDEV_PID1
+    return mobile_fbdev_pid1_run(render, framebuffer, tap);
+#else
     return mobile_fbdev_run(render, framebuffer, tap, NULL);
+#endif
 }
 #else
 // One fixed-size RGB frame per input. Only local UI events cross the port.

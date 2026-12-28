@@ -49,7 +49,11 @@ done
 scan
 [ -b "$disk" ] || diagnose root-lost
 log "UFS_ROOT $disk"
-[ "$("$bb" blockdev --getsize64 "$disk")" = 134217728 ] || diagnose wrong-size
+expected_size=134217728
+if [ -f /vm.size ]; then
+    read -r expected_size < /vm.size || diagnose manifest
+fi
+[ "$("$bb" blockdev --getsize64 "$disk")" = "$expected_size" ] || diagnose wrong-size
 "$bb" blockdev --setro "$disk" || diagnose protect
 [ "$("$bb" blockdev --getro "$disk")" = 1 ] || diagnose writable
 read -r expected < /vm.sha256 || diagnose manifest

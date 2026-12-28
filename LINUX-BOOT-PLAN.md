@@ -275,3 +275,41 @@ The owner re-entered hardware Download Mode via **Vol Up + Vol Down + USB** (con
   - `MOUNT=unavailable` was caused by `O_NOFOLLOW` rejecting the `/proc/mounts` symlink (fixed to `/proc/self/mounts` in `linux/usb-diag.c`).
 
 All authorizations for Trial 5 are spent. The phone remains running Trial 5 in RAM on USB power with no partitions mounted.
+
+### Sixth physical BOOT trial — native mobile touch UI on hardware (2026-12-28)
+
+The owner authorized Trial 6 (`private/stock/mobile-diag.host-only.img`, `93cbd67b32a0d733a2fad7de353cff4025b1be0922df396ddc54d880f4ac68b9`, `61,865,984` B, `454,517`-byte gzipped initramfs) containing `linux/mobile.c` (`MOBILE_FBDEV` + `MOBILE_FBDEV_PID1`), fixed `usb-diag` (`2048` B `CMDLINE`, `/proc/self/mounts`), and the explicit SM-G715FN-guarded `reboot-download` USB command (`sec_reboot("download")`).
+
+- **Pre-flight catch:** Initial Download Mode connection appeared on port `3-1` with host AC offline (82% battery); stopped before any write until moved back to port `3-5` with AC online (`1`).
+- **Transfer & boot:** Fresh-session `heimdall flash --BOOT ... --no-reboot` succeeded (`EXIT_CODE=0`), `close-pc-screen --resume` returned `Attempt complete` (`CLOSE_EXIT_CODE=0`), and port `3-5` enumerated as `0525:a4a7` (`XCover Pro Linux PID 1`, `/dev/ttyACM0`) at +29.1 s. Logs are saved in ignored `private/stock/trial-mobile-diag-6/`.
+- **Live `diag` report:**
+  - `INITRD_START=0x89000000`, `INITRD_END=0x8906f000` (`454,656` B).
+  - First `2,047` B of `CMDLINE` contained **no `skip_initramfs` or `rdinit=`** (confirmed `androidboot.revision=4`, `androidboot.dtbo_idx=2`, `androidboot.bootloader=G715FNXXSDFXA1`, `androidboot.selinux=enforcing`, `softdog.soft_margin=100`, `softdog.soft_panic=1`, `sec_watchdog.sec_pet=5`, `lcdtype=1241664`).
+  - `MOUNT=` confirmed virtual mounts only (`rootfs`, `devtmpfs`, `proc`, `sysfs ro`, `configfs`; zero internal partitions mounted).
+  - `BOOTLOG`: `MOBILE_READY PID=1` → `MOBILE_USB_BOUND` → `MOBILE_DIAG_SERVING` → `MOBILE_DISPLAY_READY` → `MOBILE_TOUCH_READY`.
+  - `battery` `Charging`, `90%`, `4129000` uV, `340` (34.0°C).
+- **Confirmed UI & touch photos (4 images):**
+  - Twilight mountain launcher (`12:02`, `Tuesday, January 1`, `UTC`, `Notes`, `Settings`, `System`), Notes list (`Rebooting clears all notes.`, two notes typed and saved in RAM), Editor + on-screen keyboard (`26 / 1024`, `RAM only, clears on reboot`, pressed key highlight, caret), and System (`Ubuntu 22.04.5 LTS`, `aarch64`, `4.14.357-Everline-AOSP`, `3551 MiB`, `RAM only`, `Running on SM-G715FN`) all rendered and responded to touch input.
+- **Two hardware visual issues caught by the photos (fixed on host for next build):**
+  1. **R/B channel swap:** Exynos DPU20 `/dev/fb0` displayed `0xffRRGGBB` with red and blue swapped (peach sun appeared cyan, blue sky amber, coral Delete button light blue). Updated `linux/mobile-fbdev.c` to pack channels using `fb_var_screeninfo` `red`/`green`/`blue` offsets (falling back to ABGR `r=0, g=8, b=16`).
+  2. **Punch-hole cutout overlap:** Top-left clock (`12:02`) was clipped to `12` behind the front camera. Shifted `status_x` to `68` under `#ifdef MOBILE_FBDEV` in `linux/mobile.c`.
+
+Trial 6 authorizations are spent.
+
+### Seventh physical BOOT trial — punch-hole fix and button-free `reboot-download` verified (2026-12-28)
+
+- **Button-free Download Mode entry verified on hardware:** `scripts/read-usb-diag.py --device /dev/ttyACM0 --reboot-download` warm-rebooted directly from Trial 6 Linux PID 1 into Samsung Download Mode (`04e8:685d` on port `3-5`) with **zero buttons** (using `drivers/samsung/sec_reboot.c` `reboot("download")`).
+- **Transfer & boot:** `private/stock/mobile-diag.host-only.img` (`e8b8bd8a91da9a86f63adb4814ffb958d54b6eb442ed6f50e620023004ef296b`, `61,865,984` B, `454,626`-byte initramfs) flashed cleanly with `--no-reboot` (`EXIT_CODE=0`), `close-pc-screen --resume` exited `0`, and port `3-5` enumerated as `0525:a4a7` (`/dev/ttyACM0`) at +28.1 s. Logs are in ignored `private/stock/trial-mobile-diag-7/`.
+- **Photo results (2 images):**
+  - **Clock cutout fix confirmed:** `12:08 PM UTC` rendered cleanly beside the top-left punch-hole camera cutout.
+  - **Color swap still present:** Relying on `fb_var_screeninfo` offsets left red and blue swapped on the physical panel (cyan sun, brown sky, blue Notes tile, peach System tile). `boot-status.c` had missed this because greyscale and mint (`0xff94ef94`) have `R == B`. Switched `linux/mobile-fbdev.c` unconditionally to ABGR (`r=0, g=8, b=16`) and added `rgb=` reporting to `FB0=` in `linux/usb-diag.c`.
+
+Trial 7 authorizations are spent.
+
+### Eighth physical BOOT trial — ABGR color fix verified on hardware (2026-12-28)
+
+- **Transfer & boot:** Returned via button-free `--reboot-download`. `private/stock/mobile-diag.host-only.img` (`332f6b1efa07853c1509c73fa4750159fc6b737c7a77f4ea7c135082114b246f`, `61,865,984` B, `454,601`-byte initramfs) flashed cleanly with `--no-reboot` (`EXIT_CODE=0`), `close-pc-screen --resume` exited `0`, and port `3-5` enumerated as `0525:a4a7` (`/dev/ttyACM0`) at +28.1 s. Logs are in ignored `private/stock/trial-mobile-diag-8/`.
+- **Confirmed `decon_dsi` pixel-format quirk:** Live `diag` reported `FB0=1080x2340 virt=1080x4680 bpp=32 line=4320 smem=20217600 rgb=16/8,8/8,0/8`, proving the driver advertises `XRGB` while physically scanning out `ABGR`/`RGBX` (`r=0, g=8, b=16` on little-endian ARM64).
+- **Photo results (2 images):** Colors rendered exactly per `DESIGN.md` (deep blue sky, warm peach/gold sun, dusty rose and teal ridges, peach `Notes`, mint `Settings`, soft blue `System`, charcoal editor with cool slate keys and mint `return`), and `12:13 UTC` cleared the punch-hole camera cutout cleanly.
+
+Trial 8 authorizations are spent. The phone remains running Trial 8 in RAM on USB power with no internal partitions mounted.

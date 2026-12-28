@@ -9,7 +9,7 @@ import termios
 import time
 
 
-def query_diag(device_path, timeout=5.0):
+def send_command(device_path, command, end_marker, timeout=5.0):
     fd = os.open(device_path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     try:
         attrs = termios.tcgetattr(fd)
@@ -17,10 +17,10 @@ def query_diag(device_path, timeout=5.0):
         attrs[1] &= ~termios.OPOST
         attrs[3] &= ~(termios.ECHO | termios.ICANON | termios.ISIG | termios.IEXTEN)
         termios.tcsetattr(fd, termios.TCSANOW, attrs)
-        os.write(fd, b"diag\n")
+        os.write(fd, (command + "\n").encode("ascii"))
         data = b""
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and b"END_DIAG\n" not in data and len(data) < 65536:
+        while time.monotonic() < deadline and end_marker not in data and len(data) < 65536:
             ready, _, _ = select.select([fd], [], [], 0.25)
             if not ready:
                 continue
@@ -33,9 +33,15 @@ def query_diag(device_path, timeout=5.0):
         os.close(fd)
 
 
+def query_diag(device_path, timeout=5.0):
+    return send_command(device_path, "diag", b"END_DIAG\n", timeout=timeout)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", help="explicit /dev/ttyACM* path (omit for dry run)")
+    parser.add_argument("--reboot-download", action="store_true",
+                        help="explicitly request warm reboot to Samsung Download Mode (SM-G715FN only)")
     parser.add_argument("--timeout", type=float, default=5.0)
     args = parser.parse_args()
     if not args.device:
@@ -45,6 +51,10 @@ def main():
     if not path.exists() or path.is_symlink():
         print(f"ERROR: invalid device path: {args.device}", file=sys.stderr)
         return 2
+    if args.reboot_download:
+        reply = send_command(str(path), "reboot-download", b"\n", timeout=args.timeout)
+        print(reply, end="")
+        return 0 if "OK rebooting-to-download" in reply else 1
     report = query_diag(str(path), args.timeout)
     print(report, end="")
     return 0 if "BEGIN_DIAG v1\n" in report and "END_DIAG\n" in report else 1
