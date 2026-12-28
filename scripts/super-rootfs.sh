@@ -109,6 +109,7 @@ EOF
     cat > "$tree/usr/local/sbin/wifi-up" <<'"'"'EOF'"'"'
 #!/bin/sh
 set -eu
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 conf="${1:-/tmp/wpa_supplicant.conf}"
 ip link set wlan0 up
 wpa_supplicant -B -i wlan0 -c "$conf" -f /tmp/wpa.log

@@ -10,7 +10,7 @@ python3 scripts/mobile-font.py > "$work/fonts.inc"
 extra_flags=()
 if [[ -f out/super-extents.inc ]]; then
     cp out/super-extents.inc "$work/super-extents.inc"
-    extra_flags+=(-DSUPER_EXTENTS_INC)
+    extra_flags+=(-DSUPER_EXTENTS_INC -DSUPER_PERSISTENT_RW)
 elif [[ -f out/super-rootfs.SHA256SUMS ]]; then
     super_sha=$(sed -n 's/^raw_sha256=//p' out/super-rootfs.SHA256SUMS)
     extra_flags+=(-DSUPER_ROOT_SHA256="\"$super_sha\"")

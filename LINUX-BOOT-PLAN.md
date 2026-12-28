@@ -445,5 +445,27 @@ Trial 24 authorization is spent.
   - `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` automatically resolved `/usr/sbin/iw`, `/usr/sbin/wpa_supplicant`, and `/usr/sbin/ip`.
   - `df -h /` reported `overlay 1.0G 40K 1.0G 1% /`; `touch /root/rw-ok` and `rm /root/rw-ok` succeeded while physical `sda25` remained mounted read-only.
   - `apt update` downloaded all four `ports.ubuntu.com` `jammy` `InRelease` files directly over native Wi-Fi (requiring `--sync-time` so the phone's RAM clock matches UTC before `apt` validates release dates).
+  - **Verified live `apt` + hardware tests after `--sync-time`:**
+    - `apt update` fetched `52.0 MB` in `21 s` (`2,515 kB/s`); `apt install -y alsa-utils evtest` (`4,605 kB` in `4 s`) and `apt install -y tmux htop curl python3` (`10.2 MB` in `7 s`) installed cleanly into the `1 GiB` RAM `overlayfs` (including `ca-certificates` + `openssl`).
+    - ALSA `Exynos9610Audio`: `amixer -c 0 scontrols` enumerated live mixer controls (`Headphone`, `I2SDOLS`, `Mono ADC`, `Mono DAC`, etc.).
+    - `evtest /dev/input/event4` (`gpio_keys`): verified live `KEY_VOLUMEUP` (115) and `KEY_VOLUMEDOWN` (114) press/release events (`KEY_POWER` 116 plus codes `252`, `672` supported).
+    - Backlight & vibrator: `/sys/class/backlight/panel` (`brightness=128`, `max_brightness=306`); `/sys/class/leds/vibrator` (`dc_vibrator`, `activate`, `duration`, `brightness`, `max_brightness`).
 
 Trial 25 authorization is spent.
+
+### Twenty-sixth physical BOOT trial — persistent writable `5.6 GiB` `SUPER`, full X11 desktop, and thermal telemetry (2026-12-29)
+
+- **Transfer & boot:** Flashed `BOOT` only (`ac6c4550347d72e80ac5eca399933940e6f0ca3d486be9a65b86d1567c555947`, `61,865,984` B) with `--no-reboot` (`EXIT_CODE=0`); `SUPER` (`sda25`), `CACHE`, `USERDATA`, `VBMETA`, `EFS`, and `PIT` remained untouched. `heimdall close-pc-screen --resume` exited `0`, and port `3-5` enumerated at `+28 s` as `0525:a4aa` (`rndis0` `2/2`, `0.479 / 0.505 / 0.531 ms` RTT).
+- **Verified persistent writable internal UFS:**
+  - `SUPER_STATUS=persistent-rw(sda25)` (verified `PARTNAME=super`, `ext4` magic `0xEF53`, and label `linux-root` at `1 MiB` offset).
+  - `df -h / /tmp`: `/dev/loop0` `6.1G` total / `101M` used / **`5.6G` free** (`ext4 rw,nosuid,nodev,noatime,errors=remount-ro`); `/tmp` `256M` `tmpfs`.
+  - Installed **227 Ubuntu 22.04 `arm64` desktop packages (`142 MB` in `42 s`, `3,383 kB/s`)** directly onto persistent `SUPER` (`xvfb`, `openbox`, `lxterminal`, `pcmanfm`, `gcc`, `libllvm15`, `libgl1-mesa-dri`, `gtk3`, `libx11-dev`, `libxtst-dev`), compiled `/usr/local/bin/x11-fbdev`, and launched `/usr/local/sbin/desktop-start` (`540 × 1170` → `1080 × 2340` 2× HiDPI ABGR with `/run/fb.pause` handoff).
+- **Verified thermal telemetry:** `BIG` `42.0°C`, `LITTLE` `42.0°C`, `G3D` `43.0°C`, `ISP` `42.0°C`, `ac` `38.3°C`, `battery` `34.3°C`.
+- **Verified persistent disk, battery, Bluetooth & desktop:**
+  - `df -h /` after full desktop install: `6.1G` total, `1.1G` used, **`4.7G` free** (`19%`).
+  - Battery: `status=Full`, `capacity=100`, `voltage_now=4348000` (`4.348 V`), `current_now=279`, `health=Good`.
+  - Bluetooth: `/dev/scsc_h4_0` (`245,0`) and `/vendor/etc/wifi/mx140_bt.hcf` present (`CONFIG_SCSC_BT=y`, `CONFIG_SCSC_BT_BLUEZ` disabled; BlueZ requires either `CONFIG_SCSC_BT_BLUEZ=y` or an H4-to-PTY bridge).
+  - Desktop confirmed on screen: `x11-fbdev: running 540x1170 -> 1080x2340 ABGR, touch=ok`; resized `52x26+8+44` terminal fits cleanly inside the screen below the punch hole. Old Home screen flashed on tap because `/usr/sbin/mobile-fbdev` inside `SUPER` predated `/run/fb.pause`; cross-compiled updated static `mobile-fbdev` for atomic in-place replacement over SSH.
+- **Notes fixed in source for next `BOOT`:** `/sys` inherited `MS_RDONLY` from the RAM parent mount (removed `MS_RDONLY` in `linux/mobile-fbdev.c`); added `export PATH=...` inside `wifi-up` in `scripts/super-rootfs.sh` (`dash` does not read `/root/.bashrc`).
+
+Trial 26 authorization is spent.

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Launch a 540x1170 -> 1080x2340 (2x HiDPI ABGR) Linux desktop on SM-G715FN /dev/fb0.
+set -eu
+export DISPLAY=:0
+pkill -f 'x11-fbdev|Xvfb :0' 2>/dev/null || true
+sleep 0.5
+Xvfb :0 -screen 0 540x1170x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+sleep 1
+openbox >/tmp/openbox.log 2>&1 &
+# Keep terminal clear of the top-left punch hole (y >= 44) and inside 540 px width.
+lxterminal --geometry=52x26+8+44 >/tmp/term.log 2>&1 &
+/usr/local/bin/x11-fbdev :0 >/tmp/x11-fbdev.log 2>&1 &
+echo "Desktop started (logs in /tmp/{xvfb,openbox,term,x11-fbdev}.log)"

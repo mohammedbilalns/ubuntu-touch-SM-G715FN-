@@ -170,6 +170,24 @@ int mobile_fbdev_run(void (*render_cb)(void),
                         continue;
                     break;
                 }
+                if (access("/run/fb.pause", F_OK) == 0) {
+                    // External desktop/terminal owns fb0 and touchscreen; release input cleanly.
+                    if (input >= 0) {
+                        close(input);
+                        input = -1;
+                        pfd.fd = -1;
+                    }
+                    sleep(1);
+                    continue;
+                }
+                if (input < 0) {
+                    input = touch_open(&state);
+                    pfd.fd = input;
+                    render_cb();
+                    mobile_fbdev_blit2x_fmt(src, pixels, r_shift, g_shift, b_shift);
+                    (void)ioctl(fd, FBIOPAN_DISPLAY, &v);
+                    continue;
+                }
                 if (pr == 0) {
                     // Periodic redraw keeps live clock and battery percentage fresh.
                     render_cb();
@@ -441,7 +459,7 @@ int mobile_fbdev_pid1_run(void (*render_cb)(void),
         return 1;
     if (mount("devtmpfs", "/dev", "devtmpfs", MS_NOSUID, NULL) ||
         mount("proc", "/proc", "proc", MS_NOSUID | MS_NODEV, NULL) ||
-        mount("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_RDONLY, NULL))
+        mount("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV, NULL))
         hold("MOBILE_FAILED virtual mounts");
     log_status("MOBILE_READY PID=1");
     signal(SIGCHLD, SIG_IGN);
@@ -456,22 +474,48 @@ int mobile_fbdev_pid1_run(void (*render_cb)(void),
 #endif
 #ifdef SUPER_EXTENTS_INC
     if (handset) {
-        // Verify written RAW extents (~81 MiB, ~1-2 s). On verified read-only mount,
-        // switch PID 1's root into /mnt/super and exec /usr/sbin/mobile-fbdev directly
-        // from persistent UFS while the USB diag child stays alive for reboot-download.
         char msg[128], log_line[160];
-        int ok = ufs_probe_mount_ro_extents("super", "/mnt/super", "/super.status",
+        int ok = -1;
+#ifdef SUPER_PERSISTENT_RW
+        ok = ufs_probe_mount_rw("super", "/mnt/super", "/super.status",
+                                6644826112ULL, 1048576ULL, "linux-root",
+                                msg, sizeof msg);
+        snprintf(log_line, sizeof log_line, "SUPER_PROBE %s", msg);
+        log_status(log_line);
+        if (ok != 0) {
+            ok = ufs_probe_mount_ro_extents("super", "/mnt/super", "/super.status",
                                             6644826112ULL, 1048576ULL,
                                             SUPER_EXTENTS, SUPER_EXTENT_COUNT,
                                             msg, sizeof msg);
+            snprintf(log_line, sizeof log_line, "SUPER_FALLBACK %s", msg);
+            log_status(log_line);
+        }
+#else
+        ok = ufs_probe_mount_ro_extents("super", "/mnt/super", "/super.status",
+                                        6644826112ULL, 1048576ULL,
+                                        SUPER_EXTENTS, SUPER_EXTENT_COUNT,
+                                        msg, sizeof msg);
         snprintf(log_line, sizeof log_line, "SUPER_PROBE %s", msg);
         log_status(log_line);
+#endif
         if (ok == 0) {
             for (int i = 0; i < 15; ++i) {
                 if (access("/dev/fb0", F_OK) == 0)
                     break;
                 sleep(1);
             }
+#ifdef SUPER_PERSISTENT_RW
+            const char *newroot = "/mnt/super";
+            (void)mkdir("/mnt/super/root", 0700);
+            if (access("/mnt/super/root/.bashrc", F_OK) != 0) {
+                int rc_fd = open("/mnt/super/root/.bashrc",
+                                 O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+                if (rc_fd >= 0) {
+                    dprintf(rc_fd, "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n");
+                    close(rc_fd);
+                }
+            }
+#else
             // Prefer a 1 GiB RAM overlayfs on top of read-only, SHA-256-verified SUPER
             // so apt/userspace writes work cleanly while sda25 stays immutable.
             // Fall back to direct read-only /mnt/super if overlayfs is unavailable.
@@ -496,18 +540,19 @@ int mobile_fbdev_pid1_run(void (*render_cb)(void),
                     }
                 }
             }
+#endif
             char mp[64];
             snprintf(mp, sizeof mp, "%s/dev", newroot);
             int d_ok = mount("devtmpfs", mp, "devtmpfs", MS_NOSUID, NULL) == 0;
             snprintf(mp, sizeof mp, "%s/proc", newroot);
             int p_ok = mount("proc", mp, "proc", MS_NOSUID | MS_NODEV, NULL) == 0;
             snprintf(mp, sizeof mp, "%s/sys", newroot);
-            int s_ok = mount("sysfs", mp, "sysfs", MS_NOSUID | MS_NODEV | MS_RDONLY, NULL) == 0;
+            int s_ok = mount("sysfs", mp, "sysfs", MS_NOSUID | MS_NODEV, NULL) == 0;
             if (d_ok && p_ok && s_ok) {
                 snprintf(mp, sizeof mp, "%s/run", newroot);
                 (void)mount("tmpfs", mp, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=16m");
                 snprintf(mp, sizeof mp, "%s/tmp", newroot);
-                (void)mount("tmpfs", mp, "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777,size=64m");
+                (void)mount("tmpfs", mp, "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777,size=256m");
                 snprintf(mp, sizeof mp, "%s/dev/pts", newroot);
                 (void)mkdir(mp, 0755);
                 (void)mount("devpts", mp, "devpts", MS_NOSUID | MS_NOEXEC, "gid=5,mode=0620");

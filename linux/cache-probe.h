@@ -37,6 +37,14 @@ int ufs_probe_mount_ro_extents(const char *partname,
                                unsigned extent_count,
                                char *status_out, size_t status_cap);
 
+int ufs_probe_mount_rw(const char *partname,
+                       const char *mount_dir,
+                       const char *status_path,
+                       unsigned long long expected_bytes,
+                       unsigned long long mount_offset,
+                       const char *expected_label,
+                       char *status_out, size_t status_cap);
+
 int cache_probe_mount_ro(const char *expected_sha256,
                          unsigned long long expected_bytes,
                          char *status_out, size_t status_cap);

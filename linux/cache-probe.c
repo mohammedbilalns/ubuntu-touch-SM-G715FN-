@@ -315,10 +315,10 @@ static int sha256_range(int fd, unsigned long long offset, unsigned long long le
     return 0;
 }
 
-static int bind_loop_ro(const char *dev_path, unsigned long long offset,
-                        unsigned long long size, char loop_path[32])
+static int bind_loop_mode(const char *dev_path, unsigned long long offset,
+                          unsigned long long size, int readonly, char loop_path[32])
 {
-    int backing = open(dev_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int backing = open(dev_path, (readonly ? O_RDONLY : O_RDWR) | O_CLOEXEC | O_NOFOLLOW);
     if (backing < 0)
         return -1;
     int ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
@@ -342,13 +342,19 @@ static int bind_loop_ro(const char *dev_path, unsigned long long offset,
     memset(&info, 0, sizeof info);
     info.lo_offset = offset;
     info.lo_sizelimit = size;
-    info.lo_flags = LO_FLAGS_READ_ONLY;
+    info.lo_flags = readonly ? LO_FLAGS_READ_ONLY : 0;
     int rc = ioctl(lfd, LOOP_SET_STATUS64, &info);
     if (rc != 0)
         ioctl(lfd, LOOP_CLR_FD, 0);
     close(lfd);
     close(backing);
     return rc;
+}
+
+static int bind_loop_ro(const char *dev_path, unsigned long long offset,
+                        unsigned long long size, char loop_path[32])
+{
+    return bind_loop_mode(dev_path, offset, size, 1, loop_path);
 }
 
 int ufs_probe_mount_ro_extents(const char *partname,
@@ -438,6 +444,96 @@ int ufs_probe_mount_ro_extents(const char *partname,
     snprintf(bin2, sizeof bin2, "%s/usr/sbin/usb-diag", mount_dir);
     int ok = access(bin1, X_OK) == 0 && access(bin2, X_OK) == 0;
     snprintf(reason, sizeof reason, ok ? "verified-ro(%s)" : "mounted-incomplete(%s)", dev_name);
+    write_status(status_path, reason, status_out, status_cap);
+    return ok ? 0 : -1;
+}
+
+int ufs_probe_mount_rw(const char *partname,
+                       const char *mount_dir,
+                       const char *status_path,
+                       unsigned long long expected_bytes,
+                       unsigned long long mount_offset,
+                       const char *expected_label,
+                       char *status_out, size_t status_cap)
+{
+    char dev_name[32] = {0}, reason[96] = {0};
+    if (!partname || !mount_dir || !expected_label) {
+        write_status(status_path, "unconfigured", status_out, status_cap);
+        return -1;
+    }
+    if (find_ufs_partition(partname, dev_name, reason, sizeof reason) != 0) {
+        write_status(status_path, reason, status_out, status_cap);
+        return -1;
+    }
+    char dev_path[64];
+    snprintf(dev_path, sizeof dev_path, "/dev/%s", dev_name);
+    int fd = open(dev_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        snprintf(reason, sizeof reason, "open-failed(%s:%d)", dev_name, errno);
+        write_status(status_path, reason, status_out, status_cap);
+        return -1;
+    }
+    unsigned long long size = 0;
+    if (ioctl(fd, BLKGETSIZE64, &size) != 0 || size != expected_bytes) {
+        close(fd);
+        snprintf(reason, sizeof reason, "wrong-size(%s:%llu)", dev_name, size);
+        write_status(status_path, reason, status_out, status_cap);
+        return -1;
+    }
+    unsigned char sb[128];
+    if (pread(fd, sb, sizeof sb, (off_t)(mount_offset + 0x430ULL)) != (ssize_t)sizeof sb) {
+        close(fd);
+        snprintf(reason, sizeof reason, "sb-read-failed(%s:%d)", dev_name, errno);
+        write_status(status_path, reason, status_out, status_cap);
+        return -1;
+    }
+    close(fd);
+    unsigned magic = (unsigned)sb[0x08] | ((unsigned)sb[0x09] << 8);
+    if (magic != 0xEF53u) {
+        snprintf(reason, sizeof reason, "bad-ext4-magic(%s:0x%04x)", dev_name, magic);
+        write_status(status_path, reason, status_out, status_cap);
+        return -1;
+    }
+    char label[17];
+    memcpy(label, sb + 0x48, 16);
+    label[16] = '\0';
+    if (strcmp(label, expected_label) != 0) {
+        snprintf(reason, sizeof reason, "bad-label(%s:%.16s)", dev_name, label);
+        write_status(status_path, reason, status_out, status_cap);
+        return -1;
+    }
+    if (mkdir("/mnt", 0755) != 0 && errno != EEXIST) {
+        write_status(status_path, "mkdir-mnt-failed", status_out, status_cap);
+        return -1;
+    }
+    if (mkdir(mount_dir, 0755) != 0 && errno != EEXIST) {
+        write_status(status_path, "mkdir-target-failed", status_out, status_cap);
+        return -1;
+    }
+    char mount_dev[64];
+    if (mount_offset > 0) {
+        char loop_path[32];
+        if (bind_loop_mode(dev_path, mount_offset, expected_bytes - mount_offset, 0, loop_path) != 0) {
+            snprintf(reason, sizeof reason, "loop-rw-failed(%s:%d)", dev_name, errno);
+            write_status(status_path, reason, status_out, status_cap);
+            return -1;
+        }
+        snprintf(mount_dev, sizeof mount_dev, "%s", loop_path);
+    } else {
+        snprintf(mount_dev, sizeof mount_dev, "%s", dev_path);
+    }
+    if (mount(mount_dev, mount_dir, "ext4", MS_NOATIME | MS_NODEV | MS_NOSUID,
+              "errors=remount-ro") != 0) {
+        snprintf(reason, sizeof reason, "mount-rw-failed(%s:%d)", dev_name, errno);
+        write_status(status_path, reason, status_out, status_cap);
+        return -1;
+    }
+    char bin1[160], bin2[160], marker[160];
+    snprintf(bin1, sizeof bin1, "%s/usr/sbin/mobile-fbdev", mount_dir);
+    snprintf(bin2, sizeof bin2, "%s/usr/sbin/usb-diag", mount_dir);
+    snprintf(marker, sizeof marker, "%s/etc/xcover-rootfs", mount_dir);
+    int ok = access(bin1, X_OK) == 0 && access(bin2, X_OK) == 0 && access(marker, R_OK) == 0;
+    snprintf(reason, sizeof reason, ok ? "persistent-rw(%s)" : "mounted-incomplete(%s)", dev_name);
     write_status(status_path, reason, status_out, status_cap);
     return ok ? 0 : -1;
 }
