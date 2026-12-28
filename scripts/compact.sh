@@ -16,7 +16,7 @@ ln -s dash "$work/tree/bin/sh"
 awk '/^[[:space:]]*0x[[:xdigit:]][[:xdigit:]],/ { print $1 }' out/kernel/lib/fonts/font_8x16.c > "$work/font.inc"
 test "$(wc -l < "$work/font.inc")" -eq 4096
 aarch64-linux-gnu-gcc -Os -Wall -Wextra -Werror -static -s -DSTATUS_LIBRARY \
-    -I"$work" linux/compact-init.c linux/boot-status.c -o "$work/tree/init"
+    -I"$work" linux/compact-init.c linux/boot-status.c linux/touch.c -o "$work/tree/init"
 (
     cd "$work/tree"
     fd --no-ignore --hidden --print0 . | xargs -0 -r touch -h -d @0 --

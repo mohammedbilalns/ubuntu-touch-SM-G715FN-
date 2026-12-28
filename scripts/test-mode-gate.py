@@ -11,7 +11,7 @@ class ModeTests(unittest.TestCase):
     def test_recovery_inventory_is_separate_from_android(self):
         row = "TEST recovery usb:1-2 product:xcoverproxx model:SM_G715FN device:xcoverpro\n"
         listing = "List of devices attached\n" + row
-        self.assertEqual(recovery_for_inventory(listing, "TEST", "1-2"), Target("TEST", "recovery"))
+        self.assertEqual(recovery_for_inventory(listing, "TEST", "1-2"), Target("TEST", "recovery", port="1-2"))
         with self.assertRaises(ValueError):
             android_for_reading(listing)
         for invalid in [listing + row, listing.replace("TEST", "OTHER"),
@@ -49,12 +49,26 @@ class ModeTests(unittest.TestCase):
                 self.assertEqual(tools.mock_calls, [] if implicit or expected == "invalid request"
                                  else [call.targets()])
 
+    def test_previous_trial_checks_alone_cannot_clear_a_new_start(self):
+        tools = Mock()
+        tools.targets.return_value = [Target("test", "android", True)]
+        old = BootTrial("test", True, True, True, True, True)
+        self.assertEqual(assess(tools, "test", "download", trial=old), "no verified exit path")
+        tools.targets.return_value = [Target("test", "download")]
+        for destination in ("linux", "stock-rollback"):
+            restored = replace(old, uploaded=destination)
+            self.assertEqual(assess(tools, "test", destination, trial=restored),
+                             "no confirmed BOOT transfer")
+        tools.detect_download.assert_not_called()
+
     def test_single_trial_requires_matching_evidence(self):
         tools = Mock()
         tools.targets.return_value = [Target("test", "android", True)]
-        trial = BootTrial("test", True, True, True, True, True)
+        trial = BootTrial("test", True, True, True, True, True, loader_verified=True,
+                          rollback_authorized=True, rollback_verified=True)
         self.assertEqual(assess(tools, "test", "download", trial=trial), "request download")
-        for key in ("authorized", "backup_verified", "stock_verified", "recovery_available", "compact_verified"):
+        for key in ("authorized", "backup_verified", "stock_verified", "recovery_available",
+                    "compact_verified", "loader_verified", "rollback_authorized", "rollback_verified"):
             incomplete = replace(trial, **{key: False})
             self.assertEqual(assess(tools, "test", "download", trial=incomplete), "no verified exit path")
         tools.targets.return_value = [Target("test", "download")]
@@ -69,6 +83,19 @@ class ModeTests(unittest.TestCase):
             self.assertEqual(assess(tools, "test", destination, trial=complete), "planned start")
             tools.detect_download.return_value = False
             self.assertEqual(assess(tools, "test", destination, trial=complete), "detection failed")
+
+    def test_rollback_is_independent_of_failed_linux_and_has_its_own_consent(self):
+        tools = Mock()
+        tools.targets.return_value = [Target("test", "download")]
+        tools.detect_download.return_value = True
+        trial = BootTrial("test", False, True, True, True, False, uploaded="stock-rollback",
+                          rollback_authorized=True)
+        self.assertEqual(assess(tools, "test", "stock-rollback", trial=trial), "planned start")
+        for key in ("backup_verified", "stock_verified", "recovery_available", "rollback_authorized"):
+            incomplete = replace(trial, **{key: False})
+            self.assertEqual(assess(tools, "test", "stock-rollback", trial=incomplete),
+                             "no confirmed BOOT transfer")
+        tools.detect_download.assert_called_once_with()
 
     def test_download_probe_is_never_retried(self):
         for outcome, expected in [(True, "stay"), (False, "detection failed"),

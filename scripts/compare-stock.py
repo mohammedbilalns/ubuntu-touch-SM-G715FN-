@@ -4,31 +4,15 @@ import difflib
 import hashlib
 import json
 import os
-import re
 import struct
 import subprocess
 import zlib
 
-from stock import ROOT, WORK, require
+from stock import ROOT, WORK, matches_descriptor, require, stock_hashes
 
 
 def run(*args):
     return subprocess.check_output(args, text=True)
-
-
-def matches_descriptor(image, fields):
-    length = int(fields["Image Size"].removesuffix(" bytes"))
-    require(length > 0 and fields["Hash Algorithm"] == "sha256", "hash layout")
-    if image.stat().st_size < length:
-        return False
-    digest = hashlib.sha256(bytes.fromhex(fields["Salt"]))
-    with image.open("rb") as stream:
-        while length:
-            chunk = stream.read(min(length, 1 << 20))
-            require(chunk, "truncated image")
-            digest.update(chunk)
-            length -= len(chunk)
-    return digest.hexdigest() == fields["Digest"]
 
 
 def inspect_initrd(merged, fields):
@@ -68,11 +52,8 @@ def main():
         info = run("avbtool", "info_image", "--image", images / (name + ".img"))
         (WORK / (name + ".txt")).write_text(info)
         if name == "vbmeta":
-            checked = []
-            for desc in info.split("    Hash descriptor:")[1:]:
-                fields = dict(re.findall(r"^      ([A-Za-z ]+): +([^\n]+)", desc.split("    Hashtree descriptor:")[0], re.M))
-                part = fields["Partition Name"]
-                require(part in ("boot", "bootloader", "cm"), "unexpected partition")
+            direct = stock_hashes()
+            for part, fields in direct.items():
                 require(matches_descriptor(images / (part + ".img"), fields), f"{part} digest mismatch")
                 if part == "boot":
                     report["matches_stock_boot_descriptor"] = {"stock": True}
@@ -82,9 +63,7 @@ def main():
                             match = matches_descriptor(path, fields)
                             report["matches_stock_boot_descriptor"][name] = match
                             print(name, "matches signed stock boot descriptor:", match)
-                checked.append(part)
-            require(sorted(checked) == ["boot", "bootloader", "cm"], "incomplete descriptors")
-            report["direct_hashes"] = checked
+            report["direct_hashes"] = list(direct)
             print("BL vbmeta matches stock boot, bootloader and cm")
     for name, image in [("boot", images / "boot.img"), ("recovery", images / "recovery.img"),
                         ("prototype", out / "xcoverpro.host-only.img")]:
@@ -120,6 +99,11 @@ def main():
                      "/chosen", "bootargs_ext").splitlines()
         require(values == ["samsung,exynos-ufs", "root=/dev/ram0 androidboot.boot_devices=13520000.ufs"],
                 "unexpected UFS binding")
+        touch = "/i2c@13870000/touchscreen@62"
+        require(run("fdtget", "-t", "s", merged, touch, "compatible").strip() == "novatek,nvt-ts"
+                and run("fdtget", "-t", "i", merged, touch, "novatek,resolution",
+                        touch, "novatek,max_touch_num").split() == ["1080", "2340", "10"],
+                "unexpected revision 4 touchscreen binding")
         info = inspect_initrd(merged, report[name])
         report[name]["static_initrd"] = info
         print(name, "static initrd span", info["span_bytes"], "bytes, fits", info["fits_static_span"],
@@ -128,7 +112,7 @@ def main():
     diff = difflib.unified_diff(*trees, fromfile="stock", tofile="prototype")
     (WORK / "base.diff").write_text("".join(diff))
     (WORK / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("Four overlay payloads match. Both revision 4 merges agree on UFS.")
+    print("Four overlay payloads match. Both revision 4 merges agree on UFS and touch.")
     print("Review private/stock/base.diff. Full AVB chain and handset boot remain unverified.")
 
 

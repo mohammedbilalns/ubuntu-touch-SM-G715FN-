@@ -3,6 +3,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -11,7 +12,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-int boot_status(int self_test);
+#include "touch.h"
+#ifdef COMPACT_USB_DIAG
+#include "usb-diag.h"
+#endif
 
 static void log_status(const char *message)
 {
@@ -120,8 +124,10 @@ static int usb_indicator(const char *controller)
     if (set_attribute("strings/0x409/manufacturer", "Linux") ||
         set_attribute("strings/0x409/product", "XCover Pro Linux PID 1"))
         return -1;
-    if (mkdir("configs/c.1", 0700) || set_attribute("configs/c.1/MaxPower", "500"))
-        return errno ? log_usb_error("configs/c.1") : -1;
+    if (mkdir("configs/c.1", 0700))
+        return log_usb_error("mkdir configs/c.1");
+    if (set_attribute("configs/c.1/MaxPower", "500"))
+        return -1;
     if (mkdir("functions/acm.usb0", 0700))
         return log_usb_error("mkdir functions/acm.usb0");
     if (symlink("/config/usb_gadget/status/functions/acm.usb0", "configs/c.1/acm.usb0"))
@@ -143,7 +149,28 @@ static void start_indicator(const char *controller)
     if (child < 0) {
         log_status("COMPACT_USB_UNAVAILABLE");
     } else if (child == 0) {
-        log_status(usb_indicator(controller) == 0 ? "COMPACT_USB_BOUND" : "COMPACT_USB_UNAVAILABLE");
+        int bound = usb_indicator(controller) == 0;
+        log_status(bound ? "COMPACT_USB_BOUND" : "COMPACT_USB_UNAVAILABLE");
+#ifdef COMPACT_USB_DIAG
+        if (bound) {
+            for (int tries = 0; tries < 20; ++tries) {
+                int gs = open("/dev/ttyGS0", O_RDWR | O_NOCTTY | O_CLOEXEC);
+                if (gs >= 0) {
+                    log_status("COMPACT_DIAG_SERVING");
+                    for (;;) {
+                        usb_diag_serve_fd(gs);
+                        close(gs);
+                        sleep(1);
+                        gs = open("/dev/ttyGS0", O_RDWR | O_NOCTTY | O_CLOEXEC);
+                        if (gs < 0)
+                            break;
+                    }
+                }
+                sleep(1);
+            }
+            log_status("COMPACT_DIAG_UNAVAILABLE");
+        }
+#endif
         _exit(0);
     }
 }
@@ -188,23 +215,27 @@ int main(void)
     const char *compatible = "/proc/device-tree/compatible";
     if (dt_matches(compatible, "linux,dummy-virt"))
         vm_console();
+    // A running panel can outlive the USB setup child indefinitely.
+    signal(SIGCHLD, SIG_IGN);
+    int handset = dt_matches("/proc/device-tree/model", "Samsung XCOVERPRO EUR OPEN REV02 based on Exynos9611");
     if (dt_matches(compatible, "test,headless"))
         start_indicator("dummy_udc.0");
-    else if (dt_matches("/proc/device-tree/model", "Samsung XCOVERPRO EUR OPEN REV02 based on Exynos9611"))
+    else if (handset)
         start_indicator("13200000.dwc3");
 
-    // Observe the UFS controller only. Do not open, mount or repair block devices.
+    // Show progress as soon as fbdev exists, even if UFS never probes.
+    // Observe only the controller. Never open a block device.
     const char *ufs = "/sys/devices/platform/13520000.ufs";
     for (int i = 0; i < 15; ++i) {
-        if (access(ufs, F_OK) == 0 && access("/dev/fb0", F_OK) == 0)
+        if (access("/dev/fb0", F_OK) == 0)
             break;
         sleep(1);
     }
     log_status(access(ufs, F_OK) == 0 ? "UFS controller present" : "UFS controller unseen");
     errno = 0;
-    int disp = boot_status(0);
+    int disp = touch_panel(handset ? log_status : NULL);
     if (disp == 0)
-        hold("COMPACT_DISPLAY_READY");
+        hold(handset ? "COMPACT_STATIC_DISPLAY" : "COMPACT_DISPLAY_READY");
     char msg[96];
     snprintf(msg, sizeof msg, "COMPACT_NO_DISPLAY rc=%d errno=%d", disp, errno);
     hold(msg);

@@ -17,6 +17,7 @@ IDENTITY = {
 CHOSEN = "/sys/firmware/devicetree/base/chosen/"
 FILES = {
     "cmdline": "/proc/cmdline",
+    "boot_stat": "/proc/boot_stat",
     "bootargs": CHOSEN + "bootargs",
     "bootargs_ext": CHOSEN + "bootargs_ext",
     "start": CHOSEN + "linux,initrd-start",
@@ -25,7 +26,15 @@ FILES = {
     "watchdog0": "/sys/class/watchdog/watchdog0/state",
     "watchdog1": "/sys/class/watchdog/watchdog1/state",
 }
+# Only allow known categories. Do not print arbitrary vendor reboot strings.
+BOOT_REASONS = {"normal", "cold", "warm", "hard", "reboot", "reboot,recovery",
+                "reboot,factory_reset", "reboot,userrequested,recovery",
+                "recovery", "watchdog", "kernel_panic", "shutdown", "unknown"}
 BOOT_PROPERTIES = {
+    "ro.boot.bootreason": BOOT_REASONS,
+    "sys.boot.reason": BOOT_REASONS,
+    "sys.boot.reason.last": BOOT_REASONS,
+    "ro.boot.flash.locked": {"0", "1"},
     "ro.hardware": {"exynos9611", "exynos9610"},
     "ro.boot.hardware": {"exynos9611", "exynos9610"},
     "ro.boot.boot_devices": {"13520000.ufs"},
@@ -66,8 +75,69 @@ def inspect_arguments(data):
     return facts
 
 
-def inventory(*, properties_only=False, expected_serial=None):
-    phone = android_for_reading(adb("devices", "-l").decode(), expected=expected_serial)
+def inspect_boot_stat(data):
+    """Return Samsung timer values in milliseconds. Never emit log text or service names."""
+    labels = {
+        b"start kernel timer": "timer_start",
+        b"!@Boot: start init process": "init",
+        b"!@Boot: Begin of preload()": "preload",
+        b"!@Boot: Entered the Android system server!": "system_server",
+        b"!@Boot: End PackageManagerService": "packages_ready",
+        b"!@Boot: bootcomplete": "boot_complete",
+    }
+    times = {}
+    for line in (data or b"").splitlines():
+        match = re.fullmatch(rb"(.+?) +([0-9]{1,9}) +([0-9]{1,9}) +-?[0-9]{1,9}(?: +.*)?", line)
+        if not match or match[1] not in labels:
+            continue
+        key = labels[match[1]]
+        total, kernel = int(match[2]), int(match[3])
+        # The driver adds the same counter offset to each local kernel timestamp.
+        if key == "timer_start":
+            if kernel != 0:
+                return "unavailable"
+        elif total - kernel != times.get("timer_start"):
+            return "unavailable"
+        if key in times:
+            return "unavailable"
+        times[key] = total
+    return times if "timer_start" in times and "init" in times else "unavailable"
+
+
+def recovery_markers(data):
+    """Report only fixed markers. A record can be partial or from a later boot."""
+    patterns = {
+        "prompt_and_wipe_data": rb"--prompt_and_wipe_data\b",
+        "fs_mgr_mount_all": rb"--reason=fs_mgr_mount_all\b",
+        "set_policy_failed": rb"--reason=set_policy_failed\b",
+        "enablefilecrypto_failed": rb"\benablefilecrypto_failed\b",
+        "init_user0_failed": rb"\binit_user0_failed\b",
+        "rescue_party": rb"\bRescueParty\b",
+        "data_mounted": rb"target=/data,type=f2fs\)=0: Success",
+        "metadata_formatted": rb"\bmetadata format success\b",
+        "clear_bcb_requested": rb"\bclear BCB message\b",
+        "linux_pid1": rb"\bCOMPACT_READY PID=1\b",
+        "kernel_panic": rb"\bKernel panic - not syncing\b",
+        "truncated": rb"\[TRUNCATED\]",
+    }
+    return [name for name, pattern in patterns.items() if re.search(pattern, data, re.I)]
+
+
+def recovery_records(phone):
+    result = {}
+    for tag in ("SYSTEM_RECOVERY_LOG", "SYSTEM_RECOVERY_KMSG"):
+        android_for_reading(adb("devices", "-l").decode(), expected=phone.serial, port=phone.port)
+        record = adb("-s", phone.serial, "shell", "-T", "-n", "dumpsys", "dropbox", "--print", tag)
+        entries = record.count(b" " + tag.encode() + b" (")
+        result[tag] = ({"entries": entries, "markers": recovery_markers(record)}
+                       if entries else "unavailable")
+    return result
+
+
+def inventory(*, properties_only=False, expected_serial=None, expected_port=None, recovery_evidence=False):
+    if properties_only and recovery_evidence:
+        raise ValueError("properties-only excludes recovery records")
+    phone = android_for_reading(adb("devices", "-l").decode(), expected=expected_serial, port=expected_port)
     shell = ("-s", phone.serial, "shell", "-T", "-n")
     for prop, expected in IDENTITY.items():
         if adb(*shell, "getprop", prop).decode().strip() != expected:
@@ -85,10 +155,13 @@ def inventory(*, properties_only=False, expected_serial=None):
         value = adb(*shell, "getprop", prop).decode().strip()
         result[prop] = value if value in allowed else ("other" if value else "unavailable")
     if properties_only:
-        android_for_reading(adb("devices", "-l").decode(), expected=phone.serial)
+        android_for_reading(adb("devices", "-l").decode(), expected=phone.serial, port=phone.port)
         return result
     data = {name: adb(*shell, "cat", path, optional=True) for name, path in FILES.items()}
-    android_for_reading(adb("devices", "-l").decode(), expected=phone.serial)
+    if recovery_evidence:
+        result["recovery_evidence"] = recovery_records(phone)
+    android_for_reading(adb("devices", "-l").decode(), expected=phone.serial, port=phone.port)
+    result["stock_boot_ms"] = inspect_boot_stat(data["boot_stat"])
     for name in ("cmdline", "bootargs", "bootargs_ext"):
         result[name] = inspect_arguments(data[name])
     for name in ("panic", "watchdog0", "watchdog1"):
@@ -106,13 +179,17 @@ def inventory(*, properties_only=False, expected_serial=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--read-only", action="store_true", help="read the single authorized USB SM-G715FN")
-    parser.add_argument("--properties-only", action="store_true", help="skip optional kernel files")
+    detail = parser.add_mutually_exclusive_group()
+    detail.add_argument("--properties-only", action="store_true", help="skip optional kernel files")
+    detail.add_argument("--recovery-evidence", action="store_true",
+                        help="summarize known markers from stock Android recovery records")
     args = parser.parse_args()
     if not args.read_only:
         print("Dry run. No ADB access. Use --read-only to inspect the current Android boot.")
     else:
         try:
-            print(json.dumps(inventory(properties_only=args.properties_only), indent=2))
+            result = inventory(properties_only=args.properties_only, recovery_evidence=args.recovery_evidence)
+            print(json.dumps(result, indent=2))
         except (OSError, subprocess.TimeoutExpired, UnicodeError):
             raise SystemExit("Cannot complete ADB reads. Stopped without retry.") from None
         except ValueError as exc:

@@ -1,0 +1,248 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-28T14:11:11.641381+00:00",
+  "title": "Design System: Mobile Linux",
+  "extensions": {
+    "colorMeta": {
+      "mint": {
+        "displayName": "Mint",
+        "role": "primary",
+        "tonalRamp": [
+          "oklch(15.00% 0.12036 154.69)",
+          "oklch(26.43% 0.12036 154.69)",
+          "oklch(37.86% 0.12036 154.69)",
+          "oklch(49.29% 0.12036 154.69)",
+          "oklch(60.71% 0.12036 154.69)",
+          "oklch(72.14% 0.12036 154.69)",
+          "oklch(83.57% 0.12036 154.69)",
+          "oklch(95.00% 0.12036 154.69)"
+        ]
+      },
+      "coral": {
+        "displayName": "Coral",
+        "role": "secondary",
+        "tonalRamp": [
+          "oklch(15.00% 0.10118 34.30)",
+          "oklch(26.43% 0.10118 34.30)",
+          "oklch(37.86% 0.10118 34.30)",
+          "oklch(49.29% 0.10118 34.30)",
+          "oklch(60.71% 0.10118 34.30)",
+          "oklch(72.14% 0.10118 34.30)",
+          "oklch(83.57% 0.10118 34.30)",
+          "oklch(95.00% 0.10118 34.30)"
+        ]
+      },
+      "bg": {
+        "displayName": "Charcoal",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15.00% 0.01326 222.84)",
+          "oklch(26.43% 0.01326 222.84)",
+          "oklch(37.86% 0.01326 222.84)",
+          "oklch(49.29% 0.01326 222.84)",
+          "oklch(60.71% 0.01326 222.84)",
+          "oklch(72.14% 0.01326 222.84)",
+          "oklch(83.57% 0.01326 222.84)",
+          "oklch(95.00% 0.01326 222.84)"
+        ]
+      },
+      "ink": {
+        "displayName": "Pale ink",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15.00% 0.00615 137.77)",
+          "oklch(26.43% 0.00615 137.77)",
+          "oklch(37.86% 0.00615 137.77)",
+          "oklch(49.29% 0.00615 137.77)",
+          "oklch(60.71% 0.00615 137.77)",
+          "oklch(72.14% 0.00615 137.77)",
+          "oklch(83.57% 0.00615 137.77)",
+          "oklch(95.00% 0.00615 137.77)"
+        ]
+      },
+      "dim": {
+        "displayName": "Muted sage",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15.00% 0.01943 180.13)",
+          "oklch(26.43% 0.01943 180.13)",
+          "oklch(37.86% 0.01943 180.13)",
+          "oklch(49.29% 0.01943 180.13)",
+          "oklch(60.71% 0.01943 180.13)",
+          "oklch(72.14% 0.01943 180.13)",
+          "oklch(83.57% 0.01943 180.13)",
+          "oklch(95.00% 0.01943 180.13)"
+        ]
+      },
+      "line": {
+        "displayName": "Divider",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15.00% 0.01950 206.35)",
+          "oklch(26.43% 0.01950 206.35)",
+          "oklch(37.86% 0.01950 206.35)",
+          "oklch(49.29% 0.01950 206.35)",
+          "oklch(60.71% 0.01950 206.35)",
+          "oklch(72.14% 0.01950 206.35)",
+          "oklch(83.57% 0.01950 206.35)",
+          "oklch(95.00% 0.01950 206.35)"
+        ]
+      },
+      "keyboard": {
+        "displayName": "Keyboard base",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15.00% 0.01827 220.41)",
+          "oklch(26.43% 0.01827 220.41)",
+          "oklch(37.86% 0.01827 220.41)",
+          "oklch(49.29% 0.01827 220.41)",
+          "oklch(60.71% 0.01827 220.41)",
+          "oklch(72.14% 0.01827 220.41)",
+          "oklch(83.57% 0.01827 220.41)",
+          "oklch(95.00% 0.01827 220.41)"
+        ]
+      },
+      "dark": {
+        "displayName": "Dark slate",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15.00% 0.02009 217.23)",
+          "oklch(26.43% 0.02009 217.23)",
+          "oklch(37.86% 0.02009 217.23)",
+          "oklch(49.29% 0.02009 217.23)",
+          "oklch(60.71% 0.02009 217.23)",
+          "oklch(72.14% 0.02009 217.23)",
+          "oklch(83.57% 0.02009 217.23)",
+          "oklch(95.00% 0.02009 217.23)"
+        ]
+      },
+      "key": {
+        "displayName": "Slate",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15.00% 0.02093 220.09)",
+          "oklch(26.43% 0.02093 220.09)",
+          "oklch(37.86% 0.02093 220.09)",
+          "oklch(49.29% 0.02093 220.09)",
+          "oklch(60.71% 0.02093 220.09)",
+          "oklch(72.14% 0.02093 220.09)",
+          "oklch(83.57% 0.02093 220.09)",
+          "oklch(95.00% 0.02093 220.09)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Launcher clock"
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Screen headings"
+      },
+      "title-large": {
+        "displayName": "Title Large",
+        "purpose": "Large note title"
+      },
+      "body-large": {
+        "displayName": "Body Large",
+        "purpose": "Large note body and letters"
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Note titles and row labels"
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Notes and explanations"
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Actions and app names"
+      },
+      "small": {
+        "displayName": "Small",
+        "purpose": "Counts and status"
+      }
+    }
+  },
+  "components": [
+    {
+      "name": "New note",
+      "kind": "button",
+      "description": "Filled action on charcoal.",
+      "refersTo": "button",
+      "html": "<button class=\"ds-button\">New note</button>",
+      "css": ".ds-button{font:700 21px \"Noto Sans\",sans-serif;color:#11191c;background:#94efb4;border:0;border-radius:18px;width:484px;max-width:100%;height:68px;cursor:pointer}.ds-button:is(:hover,:focus-visible){outline:2px solid #39484d}"
+    },
+    {
+      "name": "Delete",
+      "kind": "button",
+      "description": "Filled action on charcoal.",
+      "refersTo": "button-delete",
+      "html": "<button class=\"ds-button-delete\">Delete</button>",
+      "css": ".ds-button-delete{font:700 21px \"Noto Sans\",sans-serif;color:#11191c;background:#ffad99;border:0;border-radius:18px;width:228px;max-width:100%;height:68px;cursor:pointer}.ds-button-delete:is(:hover,:focus-visible){outline:2px solid #39484d}"
+    },
+    {
+      "name": "Back to Notes",
+      "kind": "nav",
+      "description": "A chevron and destination share one target.",
+      "refersTo": "back",
+      "html": "<button class=\"ds-back\"><svg width=\"16\" height=\"28\" viewBox=\"0 0 16 28\"><path d=\"M14 2L2 14L14 26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"4\" stroke-linecap=\"round\"/></svg>Notes</button>",
+      "css": ".ds-back{display:flex;align-items:center;padding-left:28px;gap:14px;border:0;width:170px;height:72px;background:#11191c;color:#94efb4;font:700 21px \"Noto Sans\",sans-serif;cursor:pointer}.ds-back:is(:hover,:focus-visible){text-decoration:underline}"
+    },
+    {
+      "name": "Letter key",
+      "kind": "button",
+      "description": "Mint feedback on press.",
+      "refersTo": "letter",
+      "html": "<button class=\"ds-letter\">a</button>",
+      "css": ".ds-letter{background:#39484d;color:#f4f7f3;border:0;border-radius:11px;width:48px;height:78px;font:30px \"Noto Sans\",sans-serif;cursor:pointer}.ds-letter:is(:hover,:focus-visible){outline:2px solid #94efb4}.ds-letter:active{background:#94efb4;color:#11191c}"
+    },
+    {
+      "name": "Text size",
+      "kind": "input",
+      "description": "Tap the row to switch the large type setting.",
+      "refersTo": "switch",
+      "html": "<label class=\"ds-setting\">Large note text<input type=\"checkbox\"></label>",
+      "css": ".ds-setting{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#11191c;color:#f4f7f3;font:700 27px \"Noto Sans\",sans-serif;padding:0 28px;height:100px;cursor:pointer}.ds-setting input{appearance:none;margin:0;background:#39484d;width:82px;height:46px;border-radius:23px;cursor:pointer;flex:none}.ds-setting input:after{display:block;content:\"\";width:36px;height:36px;border-radius:50%;margin:5px;background:#f4f7f3}.ds-setting input:checked{background:#94efb4}.ds-setting input:checked:after{margin-left:41px;background:#11191c}.ds-setting:hover input,.ds-setting input:focus-visible{outline:2px solid #b2c3bf}"
+    },
+    {
+      "name": "Note",
+      "kind": "input",
+      "description": "The first line is the title.",
+      "refersTo": "editor",
+      "html": "<div class=\"ds-editor\" contenteditable=\"plaintext-only\" role=\"textbox\" aria-label=\"Note\">Saturday walk\nMeet at the old bridge at 7.</div>",
+      "css": ".ds-editor{background:#11191c;color:#f4f7f3;caret-color:#94efb4;font:24px/42px \"Noto Sans\",sans-serif;padding:28px;white-space:pre-wrap}.ds-editor::first-line{font-weight:700;font-size:27px}.ds-editor:is(:hover,:focus-visible){outline:1px solid #374648}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The twilight notebook",
+    "overview": "A low sun and six mountain ridges give the launcher depth. Opening an app clears the landscape and leaves a quiet charcoal page.\n\nThe writing surface shares its mint controls and pale lettering with the guest information screens. A short reminder keeps the lifetime of a note visible while the keyboard is open.",
+    "keyCharacteristics": [
+      "Hand-drawn app symbols with plain text labels",
+      "Open rows with fine dividers",
+      "A visible insertion point above a fixed keyboard"
+    ],
+    "rules": [
+      {
+        "name": "The Contrast Rule.",
+        "body": "Use charcoal lettering on mint and coral fills. Use the accent itself for actions drawn directly on charcoal.",
+        "section": "colors"
+      },
+      {
+        "name": "The First Line Rule.",
+        "body": "Keep the note bold through the first explicit newline, including wrapped lines. Large text increases both title and body sizes and moves the baseline interval from 42 to 51 pixels.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Do keep the session reminder visible beside the character count.",
+      "Do give small visible controls a larger touch area."
+    ],
+    "donts": [
+      "Don't place wallpaper behind editable text.",
+      "Don't imply handset status with simulated battery or signal indicators."
+    ]
+  }
+}

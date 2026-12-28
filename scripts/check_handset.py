@@ -16,7 +16,7 @@ RAMDISK = ROOT / "out/checked-compact.cpio.gz"
 
 def stream_checks(image, archive, firmware_digest):
     phone = android_for_reading(adb("devices", "-l").decode())
-    state = inventory(properties_only=True, expected_serial=phone.serial)
+    state = inventory(properties_only=True, expected_serial=phone.serial, expected_port=phone.port)
     require(state["ro.hardware"] == "exynos9611" and
             state["ro.boot.boot_devices"] == "13520000.ufs" and
             state["ro.boot.revision"] == "4" and state["ro.boot.dtbo_idx"] == "2",
@@ -35,7 +35,7 @@ def stream_checks(image, archive, firmware_digest):
         (("sha256sum",), image, "compact image SHA-256"),
         (("gunzip", "-c"), archive, "decompressed Linux archive"),
     ]:
-        android_for_reading(adb("devices", "-l").decode(), expected=phone.serial)
+        android_for_reading(adb("devices", "-l").decode(), expected=phone.serial, port=phone.port)
         result = subprocess.run(["adb", *base, "/system/bin/toybox", *args], input=payload,
                                 capture_output=True, timeout=60)
         require(result.returncode == 0 and not result.stderr, f"Android {action} failed")
@@ -45,7 +45,7 @@ def stream_checks(image, archive, firmware_digest):
         else:
             require(result.stdout == plain, "archive content mismatch")
         print("PASS", action, len(payload), "bytes sent", flush=True)
-    android_for_reading(adb("devices", "-l").decode(), expected=phone.serial)
+    android_for_reading(adb("devices", "-l").decode(), expected=phone.serial, port=phone.port)
     print("Android remained connected. These checks do not test bootloader acceptance or start Linux.")
 
 

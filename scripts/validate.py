@@ -63,8 +63,10 @@ def check_kernel(kernel, codec):
     config = set(embedded.decode().splitlines())
     for option in ("SCSI", "BLK_DEV_SD", "SCSI_UFSHCD", "SCSI_UFS_EXYNOS", "EFI_PARTITION",
                    "BLK_DEV_INITRD", codec, "EXT4_FS", "DEVTMPFS", "BINFMT_SCRIPT", "BINFMT_ELF",
-                   "SYSFS", "PROC_FS", "FB"):
+                   "SYSFS", "PROC_FS", "FB", "INPUT_EVDEV", "TOUCHSCREEN_NOVATEK_NT36672A"):
         require(f"CONFIG_{option}=y" in config, option)
+    require(b"XCover Linux: retaining touch controller firmware" in kernel,
+            "missing touch firmware protection")
     require("CONFIG_PANIC_TIMEOUT=0" in config, "panic timeout")
     for key in ("DEBUG_SNAPSHOT_PANIC_REBOOT", "DEBUG_SNAPSHOT_WATCHDOG_RESET"):
         require(f"CONFIG_{key}=y" not in config, key)

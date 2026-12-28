@@ -8,6 +8,11 @@ export KBUILD_BUILD_USER=linux KBUILD_BUILD_HOST=xcoverpro KBUILD_BUILD_VERSION=
 export KBUILD_BUILD_TIMESTAMP='2026-01-01 00:00:00 UTC'
 src="$PWD/out/virt-kernel"
 obj="$PWD/out/virt-obj"
+case "${1:-external}" in
+    external) ;;
+    builtin) obj="$PWD/out/virt-builtin-obj" ;;
+    *) echo "Usage: kernel-virt.sh [external|builtin]" >&2; exit 2 ;;
+esac
 if [[ ! -d "$src" ]]; then
     # Start from the same patched source as the handset build. Keep VM changes separate.
     test -f out/obj/arch/arm64/boot/Image
@@ -33,5 +38,25 @@ kmake() {
         OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- \
         CROSS_COMPILE=aarch64-linux-gnu- "$@"
 }
-kmake KCONFIG_ALLCONFIG="$PWD/configs/qemu-4.14.config" allnoconfig
+config="$PWD/configs/qemu-4.14.config"
+if [[ "${1:-external}" == builtin ]]; then
+    # Keep the archived handset image, VM baseline and their object trees intact.
+    sha256sum --check out/compact.SHA256SUMS
+    cmp out/checked-compact.cpio.gz out/compact.cpio.gz
+    cp out/checked-compact.cpio.gz "$obj/compact.cpio.gz"
+    cat "$config" > "$obj/builtin.config"
+    cat >> "$obj/builtin.config" <<'EOF'
+CONFIG_CMDLINE="panic=0"
+CONFIG_CMDLINE_EXTEND=y
+CONFIG_INITRAMFS_SOURCE="compact.cpio.gz"
+CONFIG_INITRAMFS_FORCE=y
+CONFIG_INITRAMFS_COMPRESSION_GZIP=y
+EOF
+    config="$obj/builtin.config"
+fi
+kmake KCONFIG_ALLCONFIG="$config" allnoconfig
 kmake Image
+if [[ "${1:-external}" == builtin ]]; then
+    rg -qx 'CONFIG_INITRAMFS_FORCE=y' "$obj/.config"
+    cmp "$obj/usr/initramfs_data.cpio.gz" out/checked-compact.cpio.gz
+fi

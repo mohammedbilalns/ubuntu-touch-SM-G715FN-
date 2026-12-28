@@ -42,6 +42,9 @@ class Tests(unittest.TestCase):
         script = Path(__file__).with_name("boot_inventory.py")
         text = subprocess.check_output([sys.executable, script], env={"PATH": ""}, text=True)
         self.assertIn("Dry run", text)
+        summary = subprocess.check_output([sys.executable, script, "--recovery-evidence"],
+                                          env={"PATH": ""}, text=True)
+        self.assertIn("Dry run", summary)
 
     @patch("boot_inventory.subprocess.run", side_effect=response)
     def test_properties_only(self, run):
@@ -60,6 +63,125 @@ class Tests(unittest.TestCase):
         self.assertEqual(result["cmdline"]["rdinit"], ["/init"])
         self.assertNotIn("hidden", json.dumps(result))
         self.assertNotIn("TEST123", json.dumps(result))
+
+    def test_boot_timer_keeps_only_named_numeric_milestones(self):
+        data = (b"start kernel timer        15830 0 15830\n"
+                b"early     15835 5 5 0 0 L0000 B0000\n"
+                b"!@Boot: start init process       18491 2661 31 extra\n"
+                b"!@Boot: bootcomplete             156012 140182 1003 extra\n"
+                b"SystemServer services that took long time\nprivate text 90 80 70\n")
+        self.assertEqual(probe.inspect_boot_stat(data),
+                         {"timer_start": 15830, "init": 18491, "boot_complete": 156012})
+        for invalid in (None, b"", data + data, data.replace(b"18491", b"18490"),
+                        data.replace(b"15830 0", b"15830 1"), b"random 1 2 3"):
+            self.assertEqual(probe.inspect_boot_stat(invalid), "unavailable")
+
+    def test_recovery_markers_are_not_raw_log_lines(self):
+        data = (b"Command: --prompt_and_wipe_data --reason=set_policy_failed:/data/private-123\n"
+                b"--reason=fs_mgr_mount_all:/secret --reason=init_user0_failed\n"
+                b"--reason=enablefilecrypto_failed --reason=fs_mgr_mount_all_unrelated")
+        self.assertEqual(probe.recovery_markers(data), [
+            "prompt_and_wipe_data", "fs_mgr_mount_all", "set_policy_failed",
+            "enablefilecrypto_failed", "init_user0_failed"])
+        self.assertEqual(probe.recovery_markers(b"--reason=fs_mgr_mount_all_extra"), [])
+        self.assertEqual(probe.recovery_markers(b"watchdog is still alive"), [])
+
+    def test_only_requested_recovery_records_and_serial(self):
+        records = []
+        def with_logs(args, **kwargs):
+            if args[6:9] == ["dumpsys", "dropbox", "--print"]:
+                self.assertEqual(args[:6], ["adb", "-s", "TEST123", "shell", "-T", "-n"])
+                records.append(args[-1])
+                body = (b"2026-12-28 00:00:00 SYSTEM_RECOVERY_LOG (text, 80 bytes)\n"
+                        b"hidden [TRUNCATED] metadata format success\nI:## clear BCB message\n"
+                        if len(records) == 1 else b"No entries found.")
+                return subprocess.CompletedProcess(args, 0, body)
+            return response(args, **kwargs)
+        with patch("boot_inventory.subprocess.run", side_effect=with_logs):
+            result = probe.inventory(recovery_evidence=True)
+        self.assertEqual(records, ["SYSTEM_RECOVERY_LOG", "SYSTEM_RECOVERY_KMSG"])
+        summary = result["recovery_evidence"]
+        self.assertEqual(summary["SYSTEM_RECOVERY_LOG"],
+                         {"entries": 1, "markers": ["metadata_formatted", "clear_bcb_requested", "truncated"]})
+        self.assertEqual(summary["SYSTEM_RECOVERY_KMSG"], "unavailable")
+        self.assertNotIn("hidden", json.dumps(result))
+
+    def test_recovery_evidence_stops_on_usb_change(self):
+        count = 0
+        def moved(args, **kwargs):
+            nonlocal count
+            if args == ["adb", "devices", "-l"]:
+                count += 1
+                if count == 2:
+                    return subprocess.CompletedProcess(args, 0, (HEADER + ROW.replace("1-1", "1-3")).encode())
+            return response(args, **kwargs)
+        with patch("boot_inventory.subprocess.run", side_effect=moved):
+            with self.assertRaisesRegex(ValueError, "USB"):
+                probe.inventory(recovery_evidence=True)
+
+    def test_recovery_timeout_never_reads_a_second_tag(self):
+        tags = []
+        def timed_out(args, **kwargs):
+            if args[6:9] == ["dumpsys", "dropbox", "--print"]:
+                tags.append(args[-1])
+                raise subprocess.TimeoutExpired("adb", 10)
+            return response(args, **kwargs)
+        with patch("boot_inventory.subprocess.run", side_effect=timed_out):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                probe.inventory(recovery_evidence=True)
+        self.assertEqual(tags, ["SYSTEM_RECOVERY_LOG"])
+
+    def test_current_boot_evidence(self):
+        def boot_response(args, **kwargs):
+            if args[-1] == "ro.boot.bootreason":
+                return subprocess.CompletedProcess(args, 0, b"watchdog")
+            if args[-1] == "sys.boot.reason":
+                return subprocess.CompletedProcess(args, 0, b"private-boot-detail")
+            return response(args, **kwargs)
+        with patch("boot_inventory.subprocess.run", side_effect=boot_response):
+            result = probe.inventory(properties_only=True)
+        self.assertEqual(result["ro.boot.bootreason"], "watchdog")
+        self.assertEqual(result["sys.boot.reason"], "other")
+        self.assertNotIn("private-boot-detail", json.dumps(result))
+
+    def test_restored_boot_reasons_are_exact_and_redacted(self):
+        def restored(args, **kwargs):
+            observed = {"ro.boot.bootreason": b"reboot,factory_reset",
+                        "sys.boot.reason": b"reboot,factory_reset,hidden",
+                        "sys.boot.reason.last": b"reboot,userrequested,recovery",
+                        "ro.boot.flash.locked": b"0",
+                        "ro.boot.warranty_bit": b"1"}
+            if args[-1] in observed:
+                return subprocess.CompletedProcess(args, 0, observed[args[-1]])
+            return response(args, **kwargs)
+        with patch("boot_inventory.subprocess.run", side_effect=restored):
+            result = probe.inventory(properties_only=True)
+        self.assertEqual(result["ro.boot.bootreason"], "reboot,factory_reset")
+        self.assertEqual(result["sys.boot.reason.last"], "reboot,userrequested,recovery")
+        self.assertEqual(result["ro.boot.flash.locked"], "0")
+        self.assertEqual(result["ro.boot.warranty_bit"], "1")
+        self.assertEqual(result["sys.boot.reason"], "other")
+        self.assertNotIn("hidden", json.dumps(result))
+
+    def test_recovery_or_incomplete_android_is_not_a_rollback_success(self):
+        with patch("boot_inventory.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess(
+                [], 0, (HEADER + ROW.replace(" device ", " recovery ")).encode())
+            with self.assertRaisesRegex(ValueError, "unexpected mode"):
+                probe.inventory()
+            self.assertEqual(run.call_count, 1)
+        def unfinished(args, **kwargs):
+            if args[-1] == "sys.boot_completed":
+                return subprocess.CompletedProcess(args, 0, b"0")
+            return response(args, **kwargs)
+        with patch("boot_inventory.subprocess.run", side_effect=unfinished):
+            with self.assertRaisesRegex(ValueError, "sys.boot_completed"):
+                probe.inventory()
+
+    def test_same_serial_switching_ports_is_rejected(self):
+        with patch("boot_inventory.subprocess.run", side_effect=response):
+            with self.assertRaisesRegex(ValueError, "USB"):
+                probe.inventory(expected_serial="TEST123", expected_port="1-2")
 
     @patch("boot_inventory.subprocess.run")
     def test_invalid_listing(self, run):

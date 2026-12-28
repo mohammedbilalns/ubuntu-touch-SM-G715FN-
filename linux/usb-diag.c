@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: GPL-2.0
+// Read-only diagnostics over USB CDC ACM (/dev/ttyGS0). No shell, no block opens.
+#include "usb-diag.h"
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/utsname.h>
+#include <termios.h>
+#include <unistd.h>
+
+static void sanitize_line(char *buf, size_t len)
+{
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = (unsigned char)buf[i];
+        if (c == '\0' || c == '\n' || c == '\r') {
+            buf[i] = '\0';
+            break;
+        }
+        if (c < 32 || c >= 127)
+            buf[i] = ' ';
+    }
+    buf[len] = '\0';
+}
+
+static int read_text_file(const char *path, char *buf, size_t cap)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0)
+        return -1;
+    ssize_t n = read(fd, buf, cap - 1);
+    close(fd);
+    if (n <= 0)
+        return -1;
+    buf[n] = '\0';
+    return (int)n;
+}
+
+static void emit_file_line(int out, const char *key, const char *path)
+{
+    char buf[2048];
+    int n = read_text_file(path, buf, sizeof buf);
+    if (n < 0) {
+        dprintf(out, "%s=unavailable\n", key);
+        return;
+    }
+    sanitize_line(buf, (size_t)n);
+    dprintf(out, "%s=%s\n", key, buf);
+}
+
+static void emit_be_hex(int out, const char *key, const char *path)
+{
+    unsigned char raw[8];
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+        dprintf(out, "%s=unavailable\n", key);
+        return;
+    }
+    ssize_t n = read(fd, raw, sizeof raw);
+    close(fd);
+    if (n != 4 && n != 8) {
+        dprintf(out, "%s=unexpected(%zd)\n", key, n);
+        return;
+    }
+    uint64_t val = 0;
+    for (ssize_t i = 0; i < n; ++i)
+        val = (val << 8) | raw[i];
+    dprintf(out, "%s=0x%llx\n", key, (unsigned long long)val);
+}
+
+static void emit_meminfo(int out)
+{
+    char buf[2048];
+    int n = read_text_file("/proc/meminfo", buf, sizeof buf);
+    if (n < 0) {
+        dprintf(out, "MEMINFO=unavailable\n");
+        return;
+    }
+    char *save = NULL;
+    for (char *line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        if (!strncmp(line, "MemTotal:", 9) || !strncmp(line, "MemAvailable:", 13))
+            dprintf(out, "MEMINFO=%s\n", line);
+    }
+}
+
+static void emit_fb0(int out)
+{
+    int fd = open("/dev/fb0", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+        dprintf(out, "FB0=unavailable(%d)\n", errno);
+        return;
+    }
+    struct fb_fix_screeninfo fix;
+    struct fb_var_screeninfo var;
+    if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) == 0 && ioctl(fd, FBIOGET_VSCREENINFO, &var) == 0) {
+        dprintf(out, "FB0=%ux%u virt=%ux%u bpp=%u line=%u smem=%u\n",
+                var.xres, var.yres, var.xres_virtual, var.yres_virtual,
+                var.bits_per_pixel, fix.line_length, fix.smem_len);
+    } else {
+        dprintf(out, "FB0=ioctl_error(%d)\n", errno);
+    }
+    close(fd);
+}
+
+static void emit_dir_entries(int out, const char *key, const char *dir_path)
+{
+    DIR *dir = opendir(dir_path);
+    if (!dir) {
+        dprintf(out, "%s=unavailable\n", key);
+        return;
+    }
+    int any = 0;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.')
+            continue;
+        dprintf(out, "%s=%s\n", key, ent->d_name);
+        any = 1;
+    }
+    closedir(dir);
+    if (!any)
+        dprintf(out, "%s=none\n", key);
+}
+
+static void emit_input_names(int out)
+{
+    DIR *dir = opendir("/sys/class/input");
+    if (!dir) {
+        dprintf(out, "INPUT=unavailable\n");
+        return;
+    }
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (strncmp(ent->d_name, "event", 5) != 0)
+            continue;
+        char path[320], name[128];
+        if (snprintf(path, sizeof path, "/sys/class/input/%s/device/name", ent->d_name) >= (int)sizeof path)
+            continue;
+        int n = read_text_file(path, name, sizeof name);
+        if (n > 0) {
+            sanitize_line(name, (size_t)n);
+            dprintf(out, "INPUT=%s:%s\n", ent->d_name, name);
+        }
+    }
+    closedir(dir);
+}
+
+static void emit_power_supplies(int out)
+{
+    DIR *dir = opendir("/sys/class/power_supply");
+    if (!dir) {
+        dprintf(out, "POWER=unavailable\n");
+        return;
+    }
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.')
+            continue;
+        static const char *const attrs[] = {"type", "status", "capacity", "voltage_now", "temp"};
+        for (unsigned i = 0; i < sizeof attrs / sizeof attrs[0]; ++i) {
+            char path[320], val[64];
+            if (snprintf(path, sizeof path, "/sys/class/power_supply/%s/%s", ent->d_name, attrs[i]) >= (int)sizeof path)
+                continue;
+            int n = read_text_file(path, val, sizeof val);
+            if (n > 0) {
+                sanitize_line(val, (size_t)n);
+                dprintf(out, "POWER=%s.%s:%s\n", ent->d_name, attrs[i], val);
+            }
+        }
+    }
+    closedir(dir);
+}
+
+static void emit_net_interfaces(int out)
+{
+    DIR *dir = opendir("/sys/class/net");
+    if (!dir) {
+        dprintf(out, "NET=unavailable\n");
+        return;
+    }
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.')
+            continue;
+        char path[320], state[64];
+        if (snprintf(path, sizeof path, "/sys/class/net/%s/operstate", ent->d_name) >= (int)sizeof path)
+            continue;
+        int n = read_text_file(path, state, sizeof state);
+        if (n > 0)
+            sanitize_line(state, (size_t)n);
+        else
+            strcpy(state, "unknown");
+        dprintf(out, "NET=%s:%s\n", ent->d_name, state);
+    }
+    closedir(dir);
+}
+
+static void emit_multiline_bounded(int out, const char *key, const char *path, int max_lines)
+{
+    char buf[4096];
+    int n = read_text_file(path, buf, sizeof buf);
+    if (n < 0) {
+        dprintf(out, "%s=unavailable\n", key);
+        return;
+    }
+    int count = 0;
+    char *save = NULL;
+    for (char *line = strtok_r(buf, "\n", &save);
+         line && count < max_lines;
+         line = strtok_r(NULL, "\n", &save), ++count) {
+        sanitize_line(line, strlen(line));
+        dprintf(out, "%s=%s\n", key, line);
+    }
+}
+
+int usb_diag_write_report(int fd)
+{
+    if (fd < 0)
+        return -1;
+    struct utsname u;
+    dprintf(fd, "BEGIN_DIAG v1\n");
+    if (uname(&u) == 0)
+        dprintf(fd, "KERNEL=%s %s\n", u.release, u.machine);
+    emit_file_line(fd, "MODEL", "/proc/device-tree/model");
+    emit_file_line(fd, "CMDLINE", "/proc/cmdline");
+    emit_be_hex(fd, "INITRD_START", "/proc/device-tree/chosen/linux,initrd-start");
+    emit_be_hex(fd, "INITRD_END", "/proc/device-tree/chosen/linux,initrd-end");
+    dprintf(fd, "UFS_CTRL=%s\n",
+            access("/sys/devices/platform/13520000.ufs", F_OK) == 0 ? "present" : "absent");
+    emit_meminfo(fd);
+    emit_fb0(fd);
+    emit_dir_entries(fd, "UDC", "/sys/class/udc");
+    emit_input_names(fd);
+    emit_power_supplies(fd);
+    emit_net_interfaces(fd);
+    emit_multiline_bounded(fd, "MOUNT", "/proc/self/mounts", 16);
+    emit_multiline_bounded(fd, "BOOTLOG", "/boot.log", 24);
+    dprintf(fd, "END_DIAG\n");
+    return 0;
+}
+
+int usb_diag_serve_fd(int fd)
+{
+    struct termios tty;
+    if (tcgetattr(fd, &tty) == 0) {
+        cfmakeraw(&tty);
+        tcsetattr(fd, TCSANOW, &tty);
+    }
+    char line[64];
+    size_t pos = 0;
+    for (;;) {
+        unsigned char ch;
+        ssize_t n = read(fd, &ch, 1);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        if (n == 0)
+            return 0;
+        if (ch == '\r' || ch == '\n') {
+            if (pos == 0)
+                continue;
+            line[pos] = '\0';
+            if (strcmp(line, "diag") == 0)
+                usb_diag_write_report(fd);
+            else
+                dprintf(fd, "ERR unknown command (send: diag)\n");
+            pos = 0;
+        } else if (pos + 1 < sizeof line) {
+            line[pos++] = (char)ch;
+        }
+    }
+}
+
+#ifdef USB_DIAG_MAIN
+int main(int argc, char **argv)
+{
+    const char *path = argc == 2 ? argv[1] : "/dev/ttyGS0";
+    for (;;) {
+        int fd = open(path, O_RDWR | O_NOCTTY | O_CLOEXEC);
+        if (fd < 0) {
+            sleep(1);
+            continue;
+        }
+        usb_diag_serve_fd(fd);
+        close(fd);
+    }
+}
+#endif

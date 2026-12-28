@@ -32,6 +32,40 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
+# G715FNXXSDFXA1. Pin top-level metadata independently of either boot image.
+VBMETA_SHA = "593a8798fe214e0b598c6777fa1188d711847a6a5deccea5918f1bd0b1a966f8"
+
+
+def stock_hashes():
+    image = WORK / "images/vbmeta.img"
+    require(image.is_file() and not image.is_symlink() and
+            hashlib.sha256(image.read_bytes()).hexdigest() == VBMETA_SHA, "stock vbmeta mismatch")
+    info = subprocess.check_output(["avbtool", "info_image", "--image", image], text=True)
+    hashes = {}
+    for block in re.findall(r"^    Hash descriptor:\n((?:      [^\n]+\n)+)", info, re.M):
+        fields = dict(re.findall(r"^      ([A-Za-z ]+): +([^\n]+)", block, re.M))
+        part = fields["Partition Name"]
+        require(part not in hashes and fields["Flags"] == "0", "unexpected stock descriptor")
+        hashes[part] = fields
+    require(set(hashes) == {"boot", "bootloader", "cm"}, "incomplete descriptors")
+    return hashes
+
+
+def matches_descriptor(image, fields):
+    length = int(fields["Image Size"].removesuffix(" bytes"))
+    require(length > 0 and fields["Hash Algorithm"] == "sha256", "hash layout")
+    if image.stat().st_size < length:
+        return False
+    digest = hashlib.sha256(bytes.fromhex(fields["Salt"]))
+    with image.open("rb") as stream:
+        while length:
+            chunk = stream.read(min(length, 1 << 20))
+            require(chunk, "truncated image")
+            digest.update(chunk)
+            length -= len(chunk)
+    return digest.hexdigest() == fields["Digest"]
+
+
 def verify_tar(path, member):
     """Samsung hashes the TAR and the build lines preceding the final MD5 line."""
     require(path.is_file() and not path.is_symlink(), "expected a regular archive")

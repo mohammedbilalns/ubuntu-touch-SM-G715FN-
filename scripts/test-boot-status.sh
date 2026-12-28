@@ -8,3 +8,5 @@ awk '/^[[:space:]]*0x[[:xdigit:]][[:xdigit:]],/ { print $1 }' out/kernel/lib/fon
 test "$(wc -l < "$work/font.inc")" -eq 4096
 cc -Wall -Werror -Wextra -I"$work" scripts/test-boot-status.c -o "$work/test"
 "$work/test"
+cc -Wall -Werror -Wextra scripts/test-touch.c linux/touch.c -o "$work/touch"
+"$work/touch"

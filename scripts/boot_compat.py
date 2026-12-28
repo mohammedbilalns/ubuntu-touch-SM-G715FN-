@@ -6,8 +6,8 @@ import struct
 import subprocess
 import zlib
 
-from check_compact import IMAGE, OUT, STOCK_SHA, WORK
-from stock import require
+from check_compact import IMAGE, OUT, STOCK_SHA, WORK, verify_avb
+from stock import matches_descriptor, require, stock_hashes
 
 REFERENCE = OUT / "reference/boot.img"
 REFERENCE_SHA = "b1d6e2937e0589a343fa8b05806fb8804856e7fcfe2c92f00b307281ece29fb9"
@@ -80,7 +80,11 @@ def parse(data):
         "kernel": hashlib.sha256(kernel).digest(),
         "dtb": hashlib.sha256(data[dtb_start:dtb_start + dtb_size]).digest(),
         "ram_bytes": ram_size,
+        "spans": {"header": (0, header), "kernel": (page, page + size),
+                  "ramdisk": (ram_start, ram_start + ram_size),
+                  "dtb": (dtb_start, dtb_start + dtb_size)},
         "footer": original is not None,
+        "magic": data[end:end + 16] == b"SEANDROIDENFORCE",
         "payload_end": end,
         "avb_input": original,
         "config": config_values(config),
@@ -98,7 +102,7 @@ def inspect(path, expected=None):
     if result["footer"]:
         output = subprocess.check_output(["avbtool", "info_image", "--image", path], text=True)
         algorithm = re.search(r"^Algorithm:\s+(\S+)", output, re.M)[1]
-        subprocess.run(["avbtool", "verify_image", "--image", path], check=True, stdout=subprocess.DEVNULL)
+        verify_avb(path)
     print(path.name, len(data), "bytes, ARM64 memory", result["arm64"][1],
           "gzip", result["ram_bytes"], "AVB", algorithm)
     print("  Page-aligned payload end:", result["payload_end"], "AVB input:", result["avb_input"])
@@ -109,11 +113,26 @@ def inspect(path, expected=None):
     return result
 
 
+def audit_stock_boot(path, parsed, descriptor):
+    """Cross-check the pinned stock layout against the separate vbmeta partition."""
+    size = int(descriptor["Image Size"].removesuffix(" bytes"))
+    require(descriptor["Partition Name"] == "boot" and size == parsed["avb_input"]
+            and size == parsed["payload_end"] + 544, "stock BOOT coverage drift")
+    require(matches_descriptor(path, descriptor), "stock BOOT digest mismatch")
+    for name, (start, end) in parsed["spans"].items():
+        require(0 <= start < end <= parsed["payload_end"], "outside stock BOOT payload")
+        print(f"Stock {name} [{start}, {end}) inside verified {size}-byte BOOT range")
+    for option in ("CONFIG_KEXEC", "CONFIG_KEXEC_FILE", "CONFIG_EFI", "CONFIG_EFI_STUB"):
+        print("Stock kernel", option, parsed["config"].get(option, "not enabled"))
+
+
 def compare(stock, reference, candidate):
     require(stock["avb_input"] == stock["payload_end"] + 544, "stock trailer drift")
     require(reference["avb_input"] == reference["payload_end"], "community trailer drift")
-    require(candidate["avb_input"] is None, "expected the original compact prototype")
-    require(candidate["os_field"] == 0 and not candidate["product"] and not any(candidate["cmdline"]),
+    require(candidate["avb_input"] == candidate["payload_end"] + 16 and candidate["magic"],
+            "expected SEANDROIDENFORCE and AVB footer in compact image")
+    require(candidate["os_field"] == stock["os_field"] and not candidate["product"] and
+            candidate["cmdline"] == (b"loop.max_part=7", b""),
             "unexpected Android header metadata in compact image")
     require(stock["addresses"] == reference["addresses"] == candidate["addresses"], "header address drift")
     require(stock["dtb"] == candidate["dtb"], "stock DTB drift")
@@ -132,5 +151,7 @@ def compare(stock, reference, candidate):
 
 if __name__ == "__main__":
     print("Stock, community and compact Linux normal boot images")
-    compare(inspect(WORK / "images/boot.img", STOCK_SHA),
-            inspect(REFERENCE, REFERENCE_SHA), inspect(IMAGE))
+    path = WORK / "images/boot.img"
+    stock = inspect(path, STOCK_SHA)
+    audit_stock_boot(path, stock, stock_hashes()["boot"])
+    compare(stock, inspect(REFERENCE, REFERENCE_SHA), inspect(IMAGE))

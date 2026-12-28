@@ -29,9 +29,11 @@ def verify(path, public, failure=None):
 def check(work):
     original = WORK / "images/boot.img"
     require(digest(original) == STOCK_SHA, "unexpected stock build")
-    payload = IMAGE.read_bytes()
-    before = parse(payload)
-    require(not before["footer"], "expected plain compact input")
+    full = IMAGE.read_bytes()
+    before = parse(full)
+    require(before["footer"] and before["magic"] and before["avb_input"] == before["payload_end"] + 16,
+            "expected AVB-footered compact input with SEANDROIDENFORCE")
+    payload = full[:before["avb_input"]]
     limit = int(subprocess.check_output(["avbtool", "add_hash_footer", "--partition_size",
                                          str(CAPACITY), "--calc_max_image_size"]))
     require(len(payload) <= limit, "insufficient AVB space")
@@ -72,7 +74,7 @@ def check(work):
         stream.write(bytes([payload[PAGE] ^ 1]))
     verify(image, public, "does not match digest in descriptor")
     print("PASS rejected one changed kernel byte")
-    require(IMAGE.read_bytes() == payload and digest(original) == STOCK_SHA, "source changed")
+    require(IMAGE.read_bytes() == full and digest(original) == STOCK_SHA, "source changed")
 
 
 if __name__ == "__main__":

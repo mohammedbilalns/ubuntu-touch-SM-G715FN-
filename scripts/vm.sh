@@ -11,7 +11,8 @@ case "${1:-ubuntu}" in
     ram) disk=; ram=ram.cpio.gz ;;
     embedded) disk=; ram=embedded.cpio.xz ;;
     compact) disk=; ram=compact.cpio.gz ;;
-    *) echo 'Usage: vm.sh [ubuntu|missing|corrupt|ram|embedded|compact]' >&2; exit 2 ;;
+    mobile) exec python3 scripts/mobile.py ;;
+    *) echo 'Usage: vm.sh [ubuntu|missing|corrupt|ram|embedded|compact|mobile]' >&2; exit 2 ;;
 esac
 if [[ -n "$disk" ]]; then
     test -f "out/$disk.raw" && ! test -L "out/$disk.raw" || exit 1

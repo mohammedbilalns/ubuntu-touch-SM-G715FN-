@@ -1,0 +1,33 @@
+--- a/drivers/input/touchscreen/novatek/nt36672a/nt36xxx.c
++++ b/drivers/input/touchscreen/novatek/nt36672a/nt36xxx.c
+@@ -57,8 +57,6 @@
+ int nvt_ts_sec_fn_init(struct nvt_ts_data *ts);
+ void nvt_ts_sec_fn_remove(struct nvt_ts_data *ts);
+ 
+-int nvt_ts_firmware_update_on_probe(struct nvt_ts_data *ts, bool bforce);
+-
+ int nvt_ts_mode_restore(struct nvt_ts_data *ts);
+ int nvt_ts_mode_read(struct nvt_ts_data *ts);
+ 
+@@ -1343,11 +1341,8 @@
+ 	nvt_ts_bootloader_reset(ts);
+ 	nvt_ts_check_fw_reset_state(ts, RESET_STATE_INIT);
+ 
+-	ret = nvt_ts_firmware_update_on_probe(ts, false);
+-	if (ret) {
+-		input_err(true, &client->dev, "failed to firmware update\n");
+-		goto err_fw_update;
+-	}
++	/* Do not erase or program touch flash during a diagnostic boot. */
++	dev_info(&client->dev, "XCover Linux: retaining touch controller firmware\n");
+ 
+ 	nvt_ts_get_fw_info(ts);
+ 
+@@ -1431,7 +1426,6 @@
+ #endif
+ err_regi_irq:
+ err_input_regi_dev:
+-err_fw_update:
+ err_check_trim:
+ err_kthread:
+ 	mutex_destroy(&ts->lock);

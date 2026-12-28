@@ -3,7 +3,8 @@
 import struct
 import unittest
 
-from boot_compat import IMAGE, PAGE, REFERENCE, WORK, compare, parse
+from boot_compat import IMAGE, PAGE, REFERENCE, WORK, audit_stock_boot, compare, parse
+from stock import stock_hashes
 
 
 class BootComparison(unittest.TestCase):
@@ -14,23 +15,45 @@ class BootComparison(unittest.TestCase):
         cls.community = parse(REFERENCE.read_bytes())
         cls.stock = parse((WORK / "images/boot.img").read_bytes())
 
+    def test_stock_coverage(self):
+        path = WORK / "images/boot.img"
+        desc = stock_hashes()["boot"]
+        audit_stock_boot(path, self.stock, desc)
+        self.assertEqual(set(self.stock["spans"]), {"header", "kernel", "ramdisk", "dtb"})
+        with self.assertRaisesRegex(ValueError, "coverage drift"):
+            audit_stock_boot(path, self.stock, {**desc, "Image Size": "1660 bytes"})
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            audit_stock_boot(IMAGE, self.stock, desc)
+        with self.assertRaisesRegex(ValueError, "outside stock BOOT"):
+            audit_stock_boot(path, {**self.stock, "spans": {"dtb": (1, 31648289)}}, desc)
+
     def test_header_is_not_a_runtime_map(self):
         for case in (self.stock, self.community, self.candidate):
             self.assertTrue(case["literal_overlap"])
             self.assertFalse(case["literal_base_aligned"])
-        self.assertTrue(self.stock["footer"] and self.community["footer"])
-        self.assertFalse(self.candidate["footer"])
+            self.assertTrue(case["footer"])
+        self.assertTrue(self.stock["magic"] and self.candidate["magic"])
+        self.assertFalse(self.community["magic"])
+
+    def test_local_footer_does_not_establish_stock_trust(self):
+        from stock import stock_hashes, matches_descriptor
+        from check_compact import verify_avb
+        verify_avb(IMAGE)
+        fields = stock_hashes()["boot"]
+        self.assertTrue(matches_descriptor(WORK / "images/boot.img", fields))
+        self.assertFalse(matches_descriptor(IMAGE, fields))
 
     def test_invalid_sizes(self):
         with self.assertRaisesRegex(ValueError, "component bounds"):
-            parse(self.data[:-PAGE])
+            parse(self.data[:PAGE * 2])
         with self.assertRaisesRegex(ValueError, "ARM64 size"):
             parse(self.data[:PAGE + 16] + struct.pack("<Q", 1024) + self.data[PAGE + 24:])
 
     def test_legacy_identifier_and_padding(self):
         altered = bytearray(self.data)
+        pad_pos = self.candidate["payload_end"] - 1
         for position, reason in ((576, "ID mismatch"), (1660, "header padding"),
-                                 (PAGE + 128, "ID mismatch"), (-1, "component padding")):
+                                 (PAGE + 128, "ID mismatch"), (pad_pos, "component padding")):
             with self.subTest(position=position):
                 altered[position] ^= 1
                 with self.assertRaisesRegex(ValueError, reason):
@@ -50,7 +73,7 @@ class BootComparison(unittest.TestCase):
 
     def test_unknown_trailer(self):
         with self.assertRaisesRegex(ValueError, "unexpected trailer"):
-            parse(self.data + b"unrecognized")
+            parse(self.data[:self.candidate["avb_input"]] + b"unrecognized")
 
     def test_missing_stock_footer(self):
         with self.assertRaisesRegex(ValueError, "stock trailer drift"):
@@ -60,9 +83,10 @@ class BootComparison(unittest.TestCase):
         altered = bytearray(self.data)
         for pos in (44, 48, 64, 608):
             with self.subTest(offset=pos), self.assertRaisesRegex(ValueError, "header metadata"):
-                altered[pos] = 1
+                orig = altered[pos]
+                altered[pos] = orig ^ 1
                 compare(self.stock, self.community, parse(altered))
-            altered[pos] = 0
+            altered[pos] = orig
 
     def test_changed_requirements(self):
         for field, value in (("addresses", (0, 0, 0, 0)), ("arm64", (0, 0, 0)), ("dtb", b"changed")):

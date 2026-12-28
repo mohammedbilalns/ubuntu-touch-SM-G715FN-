@@ -2,7 +2,7 @@
 
 **Goal — Linux is the only operating system.** The proposed normal boot image contains an ARM64 kernel and a self-contained Linux initramfs. Its `/init` starts automatically without a menu, buttons or Android services. Samsung's existing bootloader and device-specific firmware remain part of the hardware design.
 
-**Status — no confirmed Linux startup on the phone.** See the [latest device state](#physical-boot-trial) and [one-time authorization](AGENTS.md#one-time-boot-trial). A Linux-only design requires no data wipe during development.
+**Status — native ARM64 Linux 4.14.357 booted on the physical SM-G715FN (2026-12-28).** See the [fourth physical BOOT trial](#fourth-physical-boot-trial--linux-booted-on-hardware-2026-12-28) and [device operation limits](AGENTS.md#one-time-boot-trial). The phone is currently running the RAM-only Ubuntu 22.04 diagnostic initramfs (`No partitions mounted`) with verified display, NT36672A touch input, and USB CDC ACM gadget enumeration (`0525:a4a7`). Stock `vbmeta` remained untouched and Knox warranty bit is `1`.
 
 ## Internal storage design
 
@@ -14,6 +14,8 @@ The [host build](README.md) has two separate startup paths. Neither needs microS
 There is no provisioned Linux data volume on the handset. The existing userdata is encrypted F2FS. An eventual conversion for persistence would destroy its contents and needs separate authorization, backups, matching restoration files and a verified way to regain control. No such conversion is part of the current build.
 
 ## Read-only inventory from 2026-12-28
+
+This baseline predates both trials. See the [post-restore inventory](#post-restore-inventory-and-rollback-review) for current readings.
 
 Read-only checks used one authorized USB ADB device, selected by serial. The serial is omitted. Android reported a completed boot, an unprivileged shell, SELinux enforcing, USB power and 85% charge during that inventory. No transition, partition readout, write, unlock or flash was attempted.
 
@@ -28,7 +30,7 @@ Read-only checks used one authorized USB ADB device, selected by serial. The ser
 | Kernel features | Built-in initrd, devtmpfs, MMC block, Exynos DW MMC, ext4, framebuffer, NT36672A touch, USB ConfigFS ACM/NCM. EFI, kexec, VT, DRM, AppArmor and user namespaces disabled. Panic timeout 5 seconds, watchdog enabled. |
 | Unknowns | The [offline stock comparison](STOCK-CHECK.md) establishes the header, ramdisk, DTB and overlay layout. Effective boot arguments, stock loader relocation and device trust policy remain unverified. |
 
-The latest read using ADB 37.0.1 confirmed the firmware fingerprint, boot completion, USB power, UFS controller, revision, overlay index, verified boot state and warranty property. The standard Android shell returned no usable data for `/proc/cmdline`, the live device tree's chosen properties, the panic timeout or watchdog states. The `ro.boot.force_normal_boot` and `ro.boot.mode` properties were empty. None of these gaps establishes a default value. No elevated privileges were requested.
+The pre-trial read using ADB 37.0.1 confirmed the firmware fingerprint, boot completion, USB power, UFS controller, revision, overlay index, verified boot state and warranty property. The standard Android shell returned no usable data for `/proc/cmdline`, the live device tree's chosen properties, the panic timeout or watchdog states. The `ro.boot.force_normal_boot` and `ro.boot.mode` properties were empty. None of these gaps establishes a default value. No elevated privileges were requested.
 
 Partition capacities below come from pairing `/dev/block/by-name` with `/proc/partitions` and multiplying KiB by 1024. These are size checks, never write targets.
 
@@ -61,13 +63,13 @@ The [QEMU test using the 4.14 source](README.md#test-the-compact-ramdisk-with-th
 - The [SM-G715FN community release](https://github.com/MrCloudy2/android_device_samsung_xcoverpro/releases/tag/lineage-24.0-20261102) supplies a normal boot reference. The two ZIP members inspected were `boot.img` (SHA-256 `b1d6e2937e0589a343fa8b05806fb8804856e7fcfe2c92f00b307281ece29fb9`) and `dtbo.img` (SHA-256 `9dcfd9bff53fc6199a2b508a4cca96062146f4b895eaa1dc61a7467f87d32279`). These are community artifacts, distinct from the installed Samsung build.
 - The reference normal boot header is v2 with 2048-byte pages, an uncompressed ARM64 Image, gzip ramdisk and DTB table. The full Ubuntu prototype uses XZ with CRC32 to fit Ubuntu. The kernel has built-in XZ decoding. Whether the loader passes this larger archive intact is unknown. The header addresses for the kernel and ramdisk overlap if interpreted as literal load ranges, even for the community image. Verify relocation before hardware use.
 - The rebuilt base table and each of the four overlay payloads match the reference. The local table builder adds four alignment bytes before the second overlay. Revision 4 and index 2 correspond to overlay 03 in this layout. The stock comparison confirms those same four revision ranges and payloads. The stock base table differs.
-- The host build intentionally omits AVB metadata and makes no changes to vbmeta. See the [stock comparison](STOCK-CHECK.md) for verified fields, AVB checks and outstanding questions. [Samsung's source portal](https://opensource.samsung.com/uploadSearch?searchValue=SM-G715FN) did not provide a verified match during research.
+- The full prototype omits AVB metadata. The compact image includes an unsigned footer. Both leave stock vbmeta untouched. See the [stock comparison](STOCK-CHECK.md) for verified fields, AVB checks and outstanding questions. [Samsung's source portal](https://opensource.samsung.com/uploadSearch?searchValue=SM-G715FN) did not provide a verified match during research.
 
-The [host packaging tests](STOCK-CHECK.md#packaging-and-host-restoration-tests) confirmed space for standard AVB metadata and exact recovery of the stock boot file after two simulated writes. Samsung acceptance of the unsigned image and physical restoration remain unverified.
+The [host packaging tests](STOCK-CHECK.md#packaging-and-host-restoration-tests) confirmed space for standard AVB metadata and exact recovery of the stock boot file after three simulated writes. The two BOOT-only restores on hardware led to recovery. Android startup was confirmed only after the subsequent full firmware restore.
 
 ## Hardware safety and remaining work
 
-**The owner authorized a single experimental BOOT trial.** The owner has entered Download Mode over ADB and recovered from a frozen boot with both volume buttons and USB. The power button is broken. Download Mode re-entry is therefore a reported capability. It does not establish a way to start Linux from that mode or validate a restoration. The [on-device stream checks](STOCK-CHECK.md#csc-integrity-and-handset-checks) passed under Android. The local CSC differences were confined to offsets 0–255. Both complete in-memory reference checks passed. Keep both CSC images unchanged. Neither is a Linux boot component. [All four stock logical partitions](STOCK-CHECK.md#logical-partitions-and-signed-chain) passed verification. Both Linux prototypes differ from the signed boot record as expected. Replacing a CSC archive cannot change that result.
+**All prior trial and restore authorizations are spent.** The owner has entered Download Mode over ADB and recovered from a frozen boot with both volume buttons and USB. The power button is broken. Download Mode re-entry is therefore a reported capability. It does not establish a way to start Linux from that mode or validate a restoration. The [on-device stream checks](STOCK-CHECK.md#csc-integrity-and-handset-checks) passed under Android. The local CSC differences were confined to offsets 0–255. Both complete in-memory reference checks passed. Keep both CSC images unchanged. Neither is a Linux boot component. [All four stock logical partitions](STOCK-CHECK.md#logical-partitions-and-signed-chain) passed verification. Both Linux prototypes differ from the signed boot record as expected. Replacing a CSC archive cannot change that result.
 
 The owner verified the off-phone backup and confirmed no additional protected data is needed. The backup contents were not accessed from this workspace. The four original firmware ZIPs passed a fresh read and matched the recorded TAR hashes. Restoring the phone after an early boot failure is a separate unresolved issue.
 
@@ -137,3 +139,139 @@ The owner reported the full “Reboot system now” menu with no warnings, a sta
 The owner approved one normal ADB start from this menu and accepted the earlier battery reading. The host verified the stock image and signed metadata, prior transfer record, USB identity, port stability and laptop AC power. During the start, the Linux host observed the recovery USB device disconnect at 0 seconds and return at 53 seconds. No intermediate USB device appeared. ADB identified the same model in recovery. The owner saw the Samsung logo twice and the red “Can’t load Android system” prompt. The earlier start from the full menu also took 53 seconds. This is consistent with a stock startup failure followed by another recovery boot. It cannot identify the cause.
 
 ADB could not read the boot reason. The shell subprocess exited 134 with a fatal SELinux-related diagnostic. Recovery denied the kernel command line and the cached log, crash, last command and rescue summary were absent at the checked paths. The test did not send a wipe, another flash or a second restart. Do not repeat the monitored start. The next useful evidence is the recovery log's reason and first failure line. Omit device identifiers and personal data.
+
+### Full stock firmware restore (2026-12-28)
+
+After the recovery loop, the owner placed the phone in Download Mode and explicitly authorized flashing all 17 staged `G715FNXXSDFXA1` stock partitions (including BL and a `USERDATA` wipe), skipping `PRISM` and `OPTICS` due to the offset 0–255 AVB/verity mismatch as supplied, keeping `--no-reboot` and size checks enabled, and restarting via `heimdall close-pc-screen --resume` only after confirmed upload success. All 17 staged images matched the source `.tar.md5` archives bit-for-bit, including streaming sparse verification of `SUPER` and `USERDATA`. Host AC was online (`51–66%` charging) during transfers. The live device PIT (8,192 bytes) matched `XCOVERPRO_EUR_OPEN.pit` (parsed output identical; first 5,836 bytes identical, remaining 2,356 bytes zero). No `--repartition` or PIT write was performed.
+
+Two `--resume` transfer attempts failed cleanly with `libusb error -7` (`LIBUSB_ERROR_TIMEOUT`) at ~117–150 MiB (51 s each), and `EndSession` timed out the same way. Running **fresh (non-`--resume`)** Download Mode sessions with Samsung's original sparse images transferred all 17 partitions cleanly:
+
+| Attempt | Session | Payload | Result |
+| --- | --- | --- | --- |
+| Raw `SUPER` | `--resume` after `download-pit` | Raw `6.19 GiB` | Failed at `2%` (`~126–150 MiB`), 51 s; phone showed emergency recovery screen (`voltage level 4088`). No other partition started. |
+| Sparse `SUPER` | Fresh (no `--resume`) | Original sparse `5.89 GiB` | **100% `upload successful`** in 2m 40s (~38.5 MB/s). |
+| Remaining 16 | `--resume` after sparse `SUPER` | Original sparse `USERDATA` `1.64 GiB` + 15 others | Failed on `USERDATA` at `7%` (`~117–134 MiB`), 51 s. None of the other 15 started. |
+| Remaining 16 | Fresh (no `--resume`) | Original sparse `USERDATA`, `METADATA`, `CACHE`, `OMR` + 12 others (`BL` last) | **16/16 `upload successful`** in 1m 3s (`VBMETA_SAMSUNG` had 3 transient `libusb error -7` retries before completing `100%`). |
+
+Earlier in the session, opening stale USB nodes after disconnects also hit `errno=19` (`ENODEV`) before any session opened. Re-entering a fresh `Downloading…` screen via **Vol Up + Vol Down + USB** (without powering off) restored clean access. Logs are retained in the ignored `private/stock/` directory (`heimdall-flash.log`, `heimdall-super-sparse.log`, `heimdall-rest-16.log`, `heimdall-rest-16-fresh.log`).
+
+After confirming `1` + `16` = `17/17` `upload successful` entries, `heimdall close-pc-screen --resume` reported `Ending session...`, `Rebooting device...`, `Attempt complete`. USB disconnected and no `04e8` interface re-enumerated within 60 s (unlike the earlier ~30 s recovery loops). The owner then confirmed **stock Android booted**. The [subsequent ADB inventory](#post-restore-inventory-and-rollback-review) confirmed startup and the warranty property. On-device `PRISM`/`OPTICS` integrity and partition readback remain unverified. All restore authorizations are spent.
+
+### Boot failure analysis and host fixes
+
+Offline inspection of `private/stock/flash-staging/sboot.bin`, `private/stock/trial-original/`, `private/stock/trial-usb-diagnostics/` and the working LineageOS 24.0 reference (`out/reference/boot.img`) identified packaging problems and possible failure paths. No handset log identifies the cause.
+
+1. **Missing `AVB0`/`AVBf` footer and stale stock pointer (both trials).** `package-compact.sh` wrote a `37,535,744`-byte image—24,330,240 bytes shorter than the `61,865,984`-byte `BOOT` partition—without `AVB0`, `AVBf` or `SEANDROIDENFORCE`. If the transfer preserved the partition tail, overwriting only the first `37,535,744` bytes would have left the stock `AVBf` footer at `61,865,920` pointing to `vbmeta_offset = 31,649,792` (`0x1e2f000`), which holds 16 zero bytes inside the `36,175,904`-byte Linux kernel `Image`. `sboot.bin` includes `lib/libavb/avb_footer.c`, `avb_slot_verify.c`, `[AVB 2.0 ERR]` and `[TIMA trusted boot]: SEAndroid MAGIC failure (boot.img)`. Stock `vbmeta.img` also remained at `Flags: 0` pinning stock `boot`'s hash.
+2. **Trial 1 silent display path and missing USB diagnostic.** Trial 1 had no USB gadget indicator, and its `boot_status()` omitted `FBIOBLANK(FB_BLANK_UNBLANK)` and `FBIOPUT_VSCREENINFO`. `decon_pan_display()` in `drivers/video/fbdev/exynos/dpu20/decon_dsi.c` silently returns `0` without drawing when `decon->state` is `INIT` or `OFF`, so Trial 1 could not distinguish bootloader rejection from PID 1 running behind the frozen Samsung warning.
+3. **Possible pending recovery state in trial 2.** After Stock Rollback #1 hit `"Can't load Android system"`, both Trial 2 and Stock Rollback #2 entered Recovery in 30 s with no USB indicator, while the manual start from the full recovery menu (which clears the bootloader message via `FinishRecovery`) took 53 s and showed the Samsung logo twice. That split suggests Trial 2's USB/unblank changes never executed. Why Rollback #1's stock `BOOT` looped into Recovery until full stock restore wiped `USERDATA`/`METADATA`/`CACHE`/`OMR` remains unknown (no recovery log was readable).
+4. **Ruled out on host.** `out/obj/.config` matches `out/reference/unpack/kernel` except for the three intentional panic/watchdog options (`CONFIG_PANIC_TIMEOUT=0`, `CONFIG_DEBUG_SNAPSHOT_PANIC_REBOOT=n`, `CONFIG_DEBUG_SNAPSHOT_WATCHDOG_RESET=n`). Both trial images carry the exact stock `boot/dtb`, and `boot-merged.dtb`'s `/model` matches `dt_matches()` in `linux/compact-init.c`. Kernel `Image` headers match the reference (`text_off=0x80000`, `img_sz=46,665,728`, `flags=0xa`), fitting before `linux,initrd-start = 0x84000000`.
+5. **Remaining unverified variables.** The local kernel was compiled with Clang 23.1.7 (reference: Clang 22.0.2; stock: Clang 6.0.1). Stock `vbmeta` acceptance of an `Algorithm: NONE` AVB footer in `orange` state is unverified (LineageOS pairs its `AVB0` `NONE` boot image with a modified `vbmeta`). Exynos `CONFIG_USB_DWC3_DUAL_ROLE=y` gadget bind behavior without MUIC/CCIC events is also untested on hardware.
+
+**First host rebuild after trial 2 (superseded below)**
+
+- `scripts/package-compact.sh` now sets `--os_version 13.0.0 --os_patch_level 2024-02 --cmdline loop.max_part=7`, appends the 16-byte `SEANDROIDENFORCE` trailer, and runs `avbtool add_hash_footer --partition_size 61865984 --partition_name boot --hash_algorithm sha256 --algorithm NONE` with a deterministic SHA-256-derived salt, producing a reproducible `61,865,984`-byte image (`37,535,760` payload bytes, SHA-256 `1357ee9d3c8fada8cc208b706544f0d43ef5918a89d576c97de7623782f87b55`).
+- `linux/compact-init.c` now logs exact USB gadget setup step/`errno`, sets `configs/c.1/MaxPower` to `500`, enumerates `/sys/class/udc` if `13200000.dwc3` is absent after 10 s, and logs `boot_status()` return code and `errno` on `COMPACT_NO_DISPLAY`.
+- `linux/boot-status.c` preserves `errno` across `close(fd)` and returns distinct failure codes (`2`–`7`) for mode checks, `FBIOBLANK`, `FBIOPUT_VSCREENINFO`, post-set mode check, `mmap` and `FBIOPAN_DISPLAY` (`1` for self-test or `open` failure).
+- `scripts/check_compact.py`, `scripts/boot_compat.py`, `scripts/test-compact.py`, `scripts/test-boot-compat.py`, `scripts/test-package.py` and `scripts/test-restore.py` were updated to validate the full-partition AVB layout (including a `boot.img` temp symlink helper for `avbtool verify_image`) and verify exact stock restoration after partial and full overwrites. The original trial images remain archived in `private/stock/trial-original/` and `private/stock/trial-usb-diagnostics/`.
+
+### Touch and stock boot checks
+
+The current compact image has SHA-256 `b7f9a212c9a81456dd1aabffae876be2fc4f264a4fb7816736efbcb2d3cd4a69`. Two builds matched. It has never been transferred to the phone.
+
+- The revision 4 stock and local device trees agree on an NT36672A panel with ten slots and 1080 × 2340 coordinates. The original probe called an updater capable of erasing the controller's flash. The [kernel patch](patches/touch-preserve-firmware.patch) keeps the installed firmware. The kernel build checks the compiled probe for the old updater reference. This change addresses the touchscreen driver only.
+- The [compact touch reader](linux/touch.c) consumes [Linux type B events](https://docs.kernel.org/input/multi-touch-protocol.html) read-only. Host tests replay input through a mock framebuffer, including missing, dropped and multiple contacts. QEMU checks the in-memory renderer and the missing-hardware path. It cannot test the real display, touch controller or bootloader.
+- The pinned top-level metadata in `G715FNXXSDFXA1` matches the original BOOT and disagrees with both Linux prototypes. The compact image's own footer passes local integrity checks. These are separate results. No change was made to verified boot.
+- The [dry-run gate](scripts/mode_gate.py) requires separate evidence of loader acceptance and a proven rollback path before recommending a Linux trial. Neither is established. The simulated restoration checks the complete backup and its signed stock descriptor. The phone's recovery selection and Android startup are separate observations. A recovery prompt, transfer success or a file checksum cannot demonstrate a working BOOT-only rollback.
+
+Keep the device in its current mode. Evidence still needed includes an exact-build loader decision or early boot log, the reason Android entered recovery after the original BOOT was restored, and a demonstrated restoration route compatible with the broken power button and data protection rules. The [post-restore inventory](#post-restore-inventory-and-rollback-review) reports the current startup and the available recovery records.
+
+
+### Post-restore inventory and rollback review
+
+**2026-12-28 — stay in stock Android.** One authorized USB SM-G715FN on the recorded rollback port passed the identity checks before and after the reads. No restart, partition readback, transfer, wipe, privilege escalation or change to verified boot occurred during this review.
+
+| Observation | Result |
+| --- | --- |
+| Android | Boot completed, Android 13, `G715FNXXSDFXA1`, patch 2024-02-01, kernel release prefix `4.14.113-27176471`. Exynos 9611, revision 4, overlay index 2. |
+| Power | USB powered. Battery rose from 83% to 84%. |
+| Security | `unlocked`, flash lock 0, `orange`, verity enforcing. Android reported file-based encryption. The reported vbmeta digest matched the local stock chain. This checks metadata only. |
+| Knox | `ro.boot.warranty_bit=1` on repeated reads, up from 0 before the trials. [Samsung documents a permanent e-fuse and possible loss of access to device-bound keys](https://docs.samsungknox.com/admin/fundamentals/whitepaper/samsung-knox-mobile-security/system-security/hw-backed-security/). The reading cannot identify the triggering event or prove that Linux ran. |
+| Boot reasons | Both `ro.boot.bootreason` and `sys.boot.reason` reported `reboot,factory_reset`. The last-reason property reported `reboot,userrequested,recovery`. These describe the restore sequence. |
+
+The Android diagnostic service had one recovery log and one recovery kernel record. The available excerpts showed successful F2FS mounts of `/data`, a successful `/metadata` format and requests to clear the bootloader message and remove the cached recovery command. The retained pstore console ended with a requested recovery restart. Watchdog setup messages preceded that restart. They do not demonstrate watchdog expiry. No raw records were saved.
+
+The accessible records cover the full restore. They contain no identified first failure from either BOOT-only rollback. The direct recovery cause, earlier cached log, effective command line and initrd range remained unavailable. A recovery prompt alone cannot distinguish a pending recovery request, failed decryption or a system startup failure. The Knox change makes loss of key access a concern, but the logs do not establish that it caused recovery.
+
+The [host restore check](scripts/check_restore_inputs.py) matched all 17 staged inputs to the four pinned firmware TARs. The BOOT used for the full restore matches the BOOT-only backup byte for byte. This rules out two different local stock BOOT files as the explanation. It cannot confirm what was written or what ran during either trial. The successful restore replaced several partitions and wiped userdata. It does not establish that a wipe was necessary, or that a BOOT-only restore will preserve access to data.
+
+**Decision.** Keep further work on the host. Neither [reference image](STOCK-CHECK.md#reference-boot-metadata) establishes loader acceptance under the restored stock metadata. No data-preserving rollback compatible with the broken power button has been demonstrated. Reconsider a new trial only with exact-build evidence for both points, current verified backups and new authorization. Do not reuse the prior full restore as an automatic fallback.
+
+### Stock startup timing and recovery records
+
+The follow-up read on 2026-12-28 found the same authorized SM-G715FN on the recorded USB port, still running Android 13 on `G715FNXXSDFXA1`. Battery charge was 88% with USB power. No mode change or write was attempted.
+
+Samsung's `/proc/boot_stat` was readable even though the early and previous kernel logs and debug history were unavailable. The [driver in the pinned tree](https://github.com/MrCloudy2/android_kernel_samsung_universal9611/blob/839b4030bec84c4116850de36d4b5f7c20c85fda/drivers/samsung/debug/sec_bootstat.c#L221-L282) adds the timer offset to the kernel clock. The [inventory](scripts/boot_inventory.py) accepts named events only when both columns agree with that offset.
+
+| First Android startup after the full restore | Samsung time | Kernel clock |
+| --- | ---: | ---: |
+| Kernel timer starts | 15.830 s | 0 s |
+| Init marker | 18.491 s | 2.661 s |
+| Preload begins | 32.631 s | 16.801 s |
+| Android system server starts | 35.226 s | 19.396 s |
+| Package manager finishes | 68.454 s | 52.624 s |
+| Android reports boot complete | 156.012 s | 140.182 s |
+
+The first boot after a reset includes setup work. These clocks also have different origins from the host's USB disconnect timer. Neither the 30-second nor the 53-second recovery return identifies a kernel or an Android startup stage. Do not infer a hang or initiate a restart from elapsed time.
+
+The [firmware review](STOCK-CHECK.md#stock-startup-and-recovery-reasons) identified markers for several different failure paths. The redacted diagnostic check found one entry in each recovery tag. Both contained a successful data mount, metadata format and a request to clear the bootloader message. The kernel record was truncated. Neither retained the earlier failure reason. The boot reason history provided no matching failure marker either.
+
+The missing evidence is a record from the failed start itself, such as an existing photo or saved recovery log with a reason line. Another startup could overwrite evidence and is not a diagnostic prerequisite. The original BOOT backup matches both restore sets, but that alone cannot establish a data-preserving recovery. No supported normal Linux startup under the installed stock verification policy has been demonstrated.
+
+### Third physical BOOT trial and stock rollback (2026-12-28)
+
+After the full stock restore, the owner explicitly requested a new hardware trial with the rebuilt compact image (`b7f9a212c9a81456dd1aabffae876be2fc4f264a4fb7816736efbcb2d3cd4a69`, `61,865,984` bytes, `SEANDROIDENFORCE`, unsigned `AVB0`/`AVBf` `Algorithm: NONE`, NT36672A firmware-preserving touch patch, USB CDC ACM indicator). Pre-flight checks matched one authorized SM-G715FN (`G715FNXXSDFXA1`, `sys.boot_completed=1`, `ro.boot.flash.locked=0`, `ro.boot.verifiedbootstate=orange`, `ro.boot.warranty_bit=1`, `ro.boot.vbmeta.device_state=unlocked`, battery 100% USB-powered, host AC online, port `3-5`). Both `private/stock/compact.host-only.img` and `private/stock/images/boot.img` (`bd2a09d60ddd04bdef77b893f23cf2e523fb72db1a1fa4a27f2b90171c5a68d2`) matched their hashes. No partition other than `BOOT` was targeted; `vbmeta` and PIT were untouched.
+
+- **Download Mode entry:** `adb reboot download` enumerated cleanly as `04e8:685d` on port `3-5` after 13 s (`heimdall detect` succeeded).
+- **Compact `BOOT` upload (fresh session, `--no-reboot`, size checks enabled):** `heimdall flash --BOOT private/stock/trial-compact-avb/compact.host-only.img --no-reboot` reached 100% and printed `BOOT upload successful` (confirming `EndPhoneFileTransferPacket` ACK). Immediately afterward, `EndSession(false)` printed `ERROR: Failed to receive session end confirmation!` (`EXIT_CODE=1`). Running `heimdall close-pc-screen --resume` failed with `errno=19` (`ENODEV`) because the phone had already disconnected from USB. No USB device (`04e8:*`, Linux gadget, `/dev/ttyACM*`, or ADB) appeared over the following 60+ s.
+- **On-screen result:** The owner reported a bare Download Mode rejection screen showing only the red text `only offical released binaries are allowed to be flashed` (no top-left status lines). Offline string inspection of `private/stock/flash-staging/sboot.bin` found both a flash-time message (`Only official released binaries are allowed to be flashed(%s)` at `0x14bfa0`) and a boot-time message without a partition suffix (`Only official released binaries are allowed to be flashed` at `0x161a48`), alongside `[KG]`/`[RLC]` `Prenormal` state strings (`0x140818`, `0x140a48`). Because `KG STATE` was not visible on the bare screen or exposed via `ro.boot.kg.state`, the exact trigger (`KG`/`RLC` `Prenormal` vs `sboot` rejection of the unsigned `BOOT` image) remains unconfirmed.
+- **Stock `BOOT` rollback:** The owner re-entered a fresh Download Mode screen via **Vol Up + Vol Down + USB** (without powering off). `heimdall detect` passed on port `3-5`. A fresh-session `heimdall flash --BOOT private/stock/images/boot.img --no-reboot` completed cleanly with `BOOT upload successful` and `EXIT_CODE=0` (clean `Ending session...`). `heimdall close-pc-screen --resume` reported `Rebooting device...` / `Attempt complete` (`CLOSE_EXIT_CODE=0`).
+- **Post-rollback verification:** ADB enumerated as `device` (`04e8:6860`) on port `3-5` after 42.3 s (no recovery loop, no wipe). Subsequent read-only ADB confirmed `SM-G715FN`, `G715FNXXSDFXA1`, `sys.boot_completed=1`, `ro.boot.flash.locked=0`, `ro.boot.verifiedbootstate=orange`, `ro.boot.vbmeta.device_state=unlocked`, `sys.oem_unlock_allowed=1`, `ro.boot.em.status=0x0`, `ro.boot.warranty_bit=1`, USB power at 94%. Follow-up read-only ADB after the owner reported **no *OEM unlocking* toggle in Developer options** confirmed `Active default network: none`, `init.svc.vaultkeeper=running`, `init.svc.vaultkeeper_hal=running`, and `ro.boot.fmm_lock=0`. Logs are saved in ignored `private/stock/trial-compact-avb/`.
+
+All authorizations for this third trial and its rollback are spent. Do not retry flashing an unsigned `BOOT` image until the exact `KG STATE` / `OEM LOCK` / `CURRENT BINARY` lines on a fresh Download Mode screen and the `sboot.bin` rejection path are understood.
+
+### Fourth physical BOOT trial — Linux booted on hardware (2026-12-28)
+
+After connecting the restored stock Android 13 installation to Wi-Fi (`Active default network: 100`), Developer options displayed *OEM unlocking* as *"Bootloader already unlocked"*. The phone entered `ODIN MODE (By Param)` on port `3-5` (`04e8:685d`), where `heimdall detect` passed. Note that `ODIN MODE (By Param)` only prints that header and a red `Cause:` line (clipped behind the camera cutout); `CURRENT BINARY`, `OEM LOCK`, and `KG STATE` are shown only in the hardware `Vol Up + Vol Down + USB` Download Mode screen.
+
+The owner explicitly authorized one new `BOOT`-only trial of the rebuilt compact image (`b7f9a212c9a81456dd1aabffae876be2fc4f264a4fb7816736efbcb2d3cd4a69`, `61,865,984` bytes, `SEANDROIDENFORCE`, unsigned `AVB0`/`AVBf` `Algorithm: NONE`, NT36672A firmware-preserving touch patch, USB CDC ACM gadget indicator) with stock `vbmeta` and PIT untouched, and stock `BOOT` (`bd2a09d6…`) rollback on failure.
+
+- **Transfer (fresh session, `--no-reboot`, size checks enabled):** `heimdall flash --BOOT private/stock/trial-compact-avb-4/compact.host-only.img --no-reboot` reached 100%, printed `BOOT upload successful`, completed `Ending session...` cleanly, and exited `0` (contrast with Trial 3's `Failed to receive session end confirmation!` before internet check-in).
+- **Handoff:** `heimdall close-pc-screen --resume` returned `Rebooting device...` / `Attempt complete` (`CLOSE_EXIT_CODE=0`).
+- **Confirmed hardware boot (+27.5 s):** Port `3-5` enumerated directly as the Linux ConfigFS CDC ACM gadget (`0525:a4a7`, `speed: 480`, `bcdDevice: 0414`, `manufacturer: Linux`, `product: XCover Pro Linux PID 1`, `/dev/ttyACM0`).
+- **Confirmed display and touch:** The owner uploaded a photo showing the rendered 1080 × 2340 framebuffer screen (`GALAXY XCOVER PRO`, `Ubuntu 22.04`, `Linux userspace started`, `KERNEL 4.14.357-Everline-AOSP`, `ROOT FILESYSTEM RAM / volatile`, `STORAGE No partitions mounted`, `Touch test`) and confirmed **`touch test works`**.
+- **Scope & limits:** Stock `vbmeta`, `recovery`, `DTBO`, `PIT`, and `USERDATA` were untouched. No internal storage partitions are mounted. Logs are saved in ignored `private/stock/trial-compact-avb-4/`. All authorizations for this trial are spent.
+
+**What this proves on hardware:**
+1. The unlocked `G715FNXXSDFXA1` bootloader accepts and boots a full-partition `61,865,984`-byte `BOOT` image carrying `SEANDROIDENFORCE` and an unsigned (`Algorithm: NONE`) `AVB0`/`AVBf` footer while stock `vbmeta` remains unmodified.
+2. After a full stock restore, Samsung's VaultKeeper/KnoxGuard check-in over the internet is required before *OEM unlocking* reappears and Download Mode accepts custom `BOOT` images.
+3. The custom-built `4.14.357-Everline-AOSP` kernel (Clang 23.1.7), Exynos `13200000.dwc3` USB ConfigFS gadget, Exynos `decon_dsi` framebuffer unblank/mode-set/pan path, and NT36672A touchscreen with `patches/touch-preserve-firmware.patch` all work on the physical SM-G715FN.
+
+### Fifth physical BOOT trial — live USB diagnostics (2026-12-28)
+
+The owner re-entered hardware Download Mode via **Vol Up + Vol Down + USB** (confirming `CURRENT BINARY: Custom (0x3)`, `KG STATE : Checking (00)`, `FRP LOCK: OFF`, `OEM LOCK: OFF(U)`, `Secure Download : Enabled`, `WARRANTY VOID: 1 (0x0303)`, `RP SWREV: B:13 K:13 S:13`) and authorized one `BOOT`-only trial of `private/stock/compact-diag.host-only.img` (`e18aa3e91191037b06a467c57967bc384f157e08db0ec5bdbff6aea268a46457`, `61,865,984` bytes).
+
+- **Transfer & boot:** Fresh-session `heimdall flash --BOOT ... --no-reboot` succeeded (`EXIT_CODE=0`), `close-pc-screen --resume` returned `Attempt complete` (`CLOSE_EXIT_CODE=0`), and port `3-5` enumerated as `0525:a4a7` (`XCover Pro Linux PID 1`, `/dev/ttyACM0`) at +29.1 s. Logs are saved in ignored `private/stock/trial-compact-diag-5/`.
+- **Live read-only `diag` report (`scripts/read-usb-diag.py --device /dev/ttyACM0`):**
+  - `INITRD_START=0x89000000`, `INITRD_END=0x8912b000` (`1,224,704` B = `1,223,462`-byte `compact-diag.cpio.gz` rounded to 4 KiB page boundary). **`sboot` replaced the static DT `0x84000000..0x841fffff` range with the relocated ramdisk range.**
+  - `CMDLINE` (first 511 B before truncation): included `root=/dev/ram0`, `androidboot.boot_devices=13520000.ufs`, `console=ram`, `loglevel=4`, `sec_debug.lpddr4_size=4`, `sec_watchdog.sec_pet=5`; no `skip_initramfs` appeared in the returned prefix (buffer bumped to `2048` B in `linux/usb-diag.c` for future captures).
+  - `UFS_CTRL=present` (`13520000.ufs` probed).
+  - `MemTotal: 3637164 kB`, `MemAvailable: 3339832 kB`.
+  - `FB0=1080x2340 virt=1080x4680 bpp=32 line=4320 smem=20217600` (double-buffered, exact stride match to `linux/mobile-fbdev.c`).
+  - `UDC=13200000.dwc3`.
+  - `INPUT`: `event5:sec_touchscreen`, `event4:gpio_keys`, `event3:Exynos9610-Audio Headset Jack`, `event1:grip_sensor`, `event2:grip_notifier`, `event0:meta_event`.
+  - `POWER`: `battery` `Charging`, `91%`, `4143000` uV, `340` (34.0°C); `sm5713-fuelgauge`, `sm5713-charger`, `ac` (`369`), `usb`, `wireless`, `otg`, `ps`.
+  - `NET`: `wlan0`, `wlan1`, `p2p0`, `wifi-aware0`, `rmnet0`–`rmnet7`, `umts_dm0` (all `down`).
+  - `BOOTLOG`: `COMPACT_READY PID=1` → `UFS controller present` → `COMPACT_USB_BOUND` → `COMPACT_DISPLAY_READY` → `COMPACT_DIAG_SERVING` → `COMPACT_TOUCH_READY`.
+  - `MOUNT=unavailable` was caused by `O_NOFOLLOW` rejecting the `/proc/mounts` symlink (fixed to `/proc/self/mounts` in `linux/usb-diag.c`).
+
+All authorizations for Trial 5 are spent. The phone remains running Trial 5 in RAM on USB power with no partitions mounted.

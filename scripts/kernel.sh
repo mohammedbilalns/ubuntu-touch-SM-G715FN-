@@ -9,7 +9,8 @@ export KBUILD_BUILD_TIMESTAMP='2026-01-01 00:00:00 UTC'
 src="$PWD/out/kernel"
 obj="$PWD/out/obj"
 mkdir -p "$obj"
-for patch in "$PWD"/out/downloads/000[12]-*.patch "$PWD/patches/watchdog-disabled.patch"; do
+for patch in "$PWD"/out/downloads/000[12]-*.patch "$PWD/patches/watchdog-disabled.patch" \
+             "$PWD/patches/touch-preserve-firmware.patch"; do
     if git -C "$src" apply --check -R "$patch" 2>/dev/null; then continue; fi
     git -C "$src" apply "$patch"
 done
@@ -24,3 +25,10 @@ kmake exynos9611-xcoverpro_defconfig
     -d DEBUG_SNAPSHOT_PANIC_REBOOT -d DEBUG_SNAPSHOT_WATCHDOG_RESET
 kmake olddefconfig
 kmake Image dtbs
+# The probe must not request an automatic touchscreen flash update.
+touch_obj="$obj/drivers/input/touchscreen/novatek/nt36672a/nt36xxx.o"
+references=$(llvm-nm --undefined-only "$touch_obj")
+if [[ "$references" == *nvt_ts_firmware_update_on_probe* ]]; then
+    echo "Touch probe still references the automatic firmware updater" >&2
+    exit 1
+fi
