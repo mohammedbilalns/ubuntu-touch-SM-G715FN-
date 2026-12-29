@@ -34,13 +34,46 @@ UNIT
 
 ln -sf /etc/systemd/system/xcover-reboot-download.path "$SD/multi-user.target.wants/xcover-reboot-download.path"
 
+cat > "$PH/dl.qml" <<'QML'
+import QtQuick 2.12
+import QtQuick.Controls 2.12
+ApplicationWindow {
+    visible: true
+    color: "#1a1a2e"
+    Column {
+        anchors.centerIn: parent
+        spacing: 28
+        Text {
+            text: "Reboot to Download Mode?"
+            color: "white"
+            font.pixelSize: 28
+        }
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 24
+            Button {
+                text: "Cancel"
+                onClicked: Qt.quit()
+            }
+            Button {
+                text: "Reboot Now"
+                onClicked: {
+                    console.log("XCOVER_DL_YES")
+                    Qt.quit()
+                }
+            }
+        }
+    }
+}
+QML
+
 cat > "$PH/reboot-download.sh" <<'SH'
 #!/bin/sh
 set -eu
 grep -q 'androidboot.em.model=SM-G715FN' /proc/cmdline || { echo "Refused: not SM-G715FN"; exit 1; }
-if [ -x /usr/bin/zenity ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}${MIR_SOCKET:-}" ]; then
-    zenity --question --title="Download Mode" \
-        --text="Warm-reboot SM-G715FN to Samsung Download Mode?" || exit 0
+if [ -x /usr/bin/qmlscene ] && [ -n "${MIR_SOCKET:-}${WAYLAND_DISPLAY:-}" ]; then
+    out=$(QT_QPA_PLATFORM=ubuntumirclient qmlscene "$HOME/dl.qml" 2>&1 || true)
+    echo "$out" | grep -q XCOVER_DL_YES || exit 0
 else
     printf 'Type YES to reboot SM-G715FN to Samsung Download Mode: '
     read -r ans
