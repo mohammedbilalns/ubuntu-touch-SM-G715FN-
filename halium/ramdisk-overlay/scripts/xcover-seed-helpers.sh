@@ -10,13 +10,16 @@ ROOT_HOME="$R/userdata/system-data/root"
 
 mkdir -p "$SD/multi-user.target.wants" "$PH/.local/share/applications" "$ROOT_HOME"
 
+# Always clear any stale Download Mode trigger from a previous boot before systemd starts.
+rm -f "$PH/.cache/xcover-reboot-download" "$R/run/xcover-reboot-download"
+
 cat > "$SD/xcover-reboot-download.service" <<'UNIT'
 [Unit]
 Description=SM-G715FN button-free warm reboot to Samsung Download Mode
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'rm -f /run/xcover-reboot-download /home/phablet/.cache/xcover-reboot-download; grep -q androidboot.em.model=SM-G715FN /proc/cmdline || exit 1; sync; rm -f /run/xcover-r; mkfifo /run/xcover-r; (printf "reboot-download\n" > /run/xcover-r &); exec /usr/sbin/usb-diag /run/xcover-r'
+ExecStart=/bin/sh -c 'rm -f /run/xcover-reboot-download /home/phablet/.cache/xcover-reboot-download; sync; sleep 1; grep -q androidboot.em.model=SM-G715FN /proc/cmdline || exit 1; rm -f /run/xcover-r; mkfifo /run/xcover-r; (printf "reboot-download\n" > /run/xcover-r &); exec /usr/sbin/usb-diag /run/xcover-r'
 UNIT
 
 cat > "$SD/xcover-reboot-download.path" <<'UNIT'
