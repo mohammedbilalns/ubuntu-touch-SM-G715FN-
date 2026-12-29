@@ -38,9 +38,14 @@ cat > "$PH/reboot-download.sh" <<'SH'
 #!/bin/sh
 set -eu
 grep -q 'androidboot.em.model=SM-G715FN' /proc/cmdline || { echo "Refused: not SM-G715FN"; exit 1; }
-printf 'Type YES to reboot SM-G715FN to Samsung Download Mode: '
-read -r ans
-[ "$ans" = "YES" ] || { echo "Cancelled."; exit 0; }
+if [ -x /usr/bin/zenity ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}${MIR_SOCKET:-}" ]; then
+    zenity --question --title="Download Mode" \
+        --text="Warm-reboot SM-G715FN to Samsung Download Mode?" || exit 0
+else
+    printf 'Type YES to reboot SM-G715FN to Samsung Download Mode: '
+    read -r ans
+    [ "$ans" = "YES" ] || { echo "Cancelled."; exit 0; }
+fi
 mkdir -p "$HOME/.cache"
 sync
 touch "$HOME/.cache/xcover-reboot-download"
@@ -52,10 +57,10 @@ cat > "$PH/.local/share/applications/xcover-reboot-download.desktop" <<'DESK'
 [Desktop Entry]
 Type=Application
 Name=Download Mode
-Comment=Warm-reboot SM-G715FN to Samsung Download Mode (asks YES first)
+Comment=Warm-reboot SM-G715FN to Samsung Download Mode (asks confirmation first)
 Exec=/home/phablet/reboot-download.sh
 Icon=system-reboot
-Terminal=true
+Terminal=false
 Categories=System;
 DESK
 chmod 644 "$PH/.local/share/applications/xcover-reboot-download.desktop"
