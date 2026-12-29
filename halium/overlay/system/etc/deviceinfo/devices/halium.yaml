@@ -12,8 +12,8 @@ xcoverpro:
   CollapsedPanelHeight: 84
   DisplayCutoutsCollapsed:
     - 0 0 112 84
-    - 1020 0 60 84
+    - 988 0 92 84
   DisplayCutoutsExpanded:
     - 0 0 120 112
-    - 1016 0 64 112
+    - 984 0 96 112
   OfonoPlugin: binder
