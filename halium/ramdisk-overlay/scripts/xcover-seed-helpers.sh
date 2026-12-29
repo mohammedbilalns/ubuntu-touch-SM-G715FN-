@@ -10,32 +10,17 @@ ROOT_HOME="$R/userdata/system-data/root"
 
 mkdir -p "$SD/multi-user.target.wants" "$PH/.local/share/applications" "$ROOT_HOME"
 
-# Always clear any stale Download Mode trigger from a previous boot before systemd starts.
-rm -f "$PH/.cache/xcover-reboot-download" "$R/run/xcover-reboot-download"
-
-cat > "$SD/xcover-reboot-download.service" <<'UNIT'
-[Unit]
-Description=SM-G715FN button-free warm reboot to Samsung Download Mode
-
-[Service]
-Type=oneshot
-ExecStart=/bin/sh -c 'rm -f /run/xcover-reboot-download /home/phablet/.cache/xcover-reboot-download; sync; sleep 1; grep -q androidboot.em.model=SM-G715FN /proc/cmdline || exit 1; rm -f /run/xcover-r; mkfifo /run/xcover-r; (printf "reboot-download\n" > /run/xcover-r &); exec /usr/sbin/usb-diag /run/xcover-r'
-UNIT
-
-cat > "$SD/xcover-reboot-download.path" <<'UNIT'
-[Unit]
-Description=Watch for button-free Download Mode trigger
-
-[Path]
-PathExists=/run/xcover-reboot-download
-PathExists=/home/phablet/.cache/xcover-reboot-download
-Unit=xcover-reboot-download.service
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-
-ln -sf /etc/systemd/system/xcover-reboot-download.path "$SD/multi-user.target.wants/xcover-reboot-download.path"
+# Temporarily disable the .path watcher while diagnosing the boot-to-Download-Mode loop;
+# keep /root/reboot-download.sh and /dev/ttyACM0 (--reboot-download) available for button-free entry.
+rm -f "$PH/.cache/xcover-reboot-download" "$R/run/xcover-reboot-download" \
+      "$SD/multi-user.target.wants/xcover-reboot-download.path" \
+      "$SD/xcover-reboot-download.path" \
+      "$SD/xcover-reboot-download.service"
+if [ -d "$R/etc/systemd/system" ]; then
+    rm -f "$R/etc/systemd/system/multi-user.target.wants/xcover-reboot-download.path" \
+          "$R/etc/systemd/system/xcover-reboot-download.path" \
+          "$R/etc/systemd/system/xcover-reboot-download.service"
+fi
 
 cat > "$PH/dl.qml" <<'QML'
 import QtQuick 2.12
