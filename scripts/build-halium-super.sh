@@ -91,7 +91,8 @@ fakeroot -- bash -euo pipefail -c '
     mke2fs -q -t ext4 -L ubuntu-root -d "$stage" -b 4096 "$ubuntu_img" "$((UBUNTU_SIZE / 4096))"
 
     # Build ext4 xcover_data.img (persistent /userdata inside super, isolated from sda32).
-    mkdir -p "$data_stage/android-data/cache" "$data_stage/system-data" "$data_stage/user-data"
+    # Do NOT pre-create user-data/ so process_bind_mounts transitions /home/phablet cleanly.
+    mkdir -p "$data_stage/android-data/cache" "$data_stage/system-data"
     rm -f "$data_img"
     mke2fs -q -t ext4 -L xcover-data -d "$data_stage" -b 4096 "$data_img" "$((DATA_SIZE / 4096))"
 ' _ "$stage" "$ut_tar" "$android_img" "$usb_diag_bin" "$ssh_pubkey" "$ubuntu_img" "$data_stage" "$data_img" "$UBUNTU_SIZE" "$DATA_SIZE"

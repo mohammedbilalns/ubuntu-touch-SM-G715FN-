@@ -133,6 +133,26 @@ new_after_mount = """\tmount -o discard,$OPTIONS $path /tmpmnt
 assert old_after_mount in src, "missing old_after_mount"
 src = src.replace(old_after_mount, new_after_mount, 1)
 
+old_after_bm = "\t\tprocess_bind_mounts\n"
+new_after_bm = """\t\tprocess_bind_mounts
+
+\t\t# SM-G715FN: ensure /userdata/user-data/phablet exists so LightDM autologin succeeds.
+\t\tif [ ! -d "${rootmnt}/userdata/user-data/phablet" ] && [ -d "${rootmnt}/home/phablet" ]; then
+\t\t\ttell_kmsg "SM-G715FN: seeding /userdata/user-data/phablet (32011:32011)"
+\t\t\tmkdir -p "${rootmnt}/userdata/user-data"
+\t\t\tcp -aR "${rootmnt}/home/phablet" "${rootmnt}/userdata/user-data/phablet"
+\t\t\tchown -R 32011:32011 "${rootmnt}/userdata/user-data/phablet"
+\t\tfi
+\t\t# Also ensure /userdata/system-data/var/lib/extrausers/passwd exists for phablet (32011).
+\t\tif [ ! -f "${rootmnt}/userdata/system-data/var/lib/extrausers/passwd" ] && [ -f "${rootmnt}/var/lib/extrausers/passwd" ]; then
+\t\t\ttell_kmsg "SM-G715FN: seeding /userdata/system-data/var/lib/extrausers"
+\t\t\tmkdir -p "${rootmnt}/userdata/system-data/var/lib"
+\t\t\tcp -aR "${rootmnt}/var/lib/extrausers" "${rootmnt}/userdata/system-data/var/lib/extrausers"
+\t\tfi
+"""
+assert old_after_bm in src, "missing old_after_bm"
+src = src.replace(old_after_bm, new_after_bm, 1)
+
 with open(path, "w") as f:
     f.write(src)
 print("Patched scripts/halium cleanly")
@@ -149,7 +169,31 @@ new_val = 'run-init -n -c /dev/tty0 "${rootmnt}" "${1}"'
 assert old_val in src, "missing validate_init run-init"
 src = src.replace(old_val, new_val, 1)
 old_exec = 'exec run-init ${drop_caps} ${rootmnt} ${init} "$@" <${rootmnt}/dev/console >${rootmnt}/dev/console 2>&1'
-new_exec = 'exec run-init -c /dev/tty0 ${drop_caps} ${rootmnt} ${init} "$@" <${rootmnt}/dev/tty0 >${rootmnt}/dev/tty0 2>&1'
+new_exec = '''# SM-G715FN: bring up USB ACM + RNDIS (qmult=2, 10.15.19.82/24) before switch_root
+# so key-only SSH and usb-diag survive even if systemd delays xcover-usb-diag.service.
+mkdir -p /config
+mount -t configfs none /config 2>/dev/null || true
+if [ -d /config/usb_gadget ]; then
+	_G=/config/usb_gadget/xcover-halium
+	mkdir -p "$_G/strings/0x409" "$_G/configs/c.1/strings/0x409" "$_G/functions/acm.usb0" "$_G/functions/rndis.usb0"
+	printf '%s' "0x0525" > "$_G/idVendor" 2>/dev/null || true
+	printf '%s' "0xa4aa" > "$_G/idProduct" 2>/dev/null || true
+	printf '%s' "0xef" > "$_G/bDeviceClass" 2>/dev/null || true
+	printf '%s' "0x02" > "$_G/bDeviceSubClass" 2>/dev/null || true
+	printf '%s' "0x01" > "$_G/bDeviceProtocol" 2>/dev/null || true
+	printf '%s' "Halium" > "$_G/strings/0x409/manufacturer" 2>/dev/null || true
+	printf '%s' "XCover Pro Ubuntu Touch" > "$_G/strings/0x409/product" 2>/dev/null || true
+	printf '%s' "acm+rndis" > "$_G/configs/c.1/strings/0x409/configuration" 2>/dev/null || true
+	printf '%s' "2" > "$_G/functions/rndis.usb0/qmult" 2>/dev/null || true
+	[ -e "$_G/configs/c.1/acm.usb0" ] || ln -s "$_G/functions/acm.usb0" "$_G/configs/c.1/acm.usb0" 2>/dev/null || true
+	[ -e "$_G/configs/c.1/rndis.usb0" ] || ln -s "$_G/functions/rndis.usb0" "$_G/configs/c.1/rndis.usb0" 2>/dev/null || true
+	_UDC="$(ls /sys/class/udc 2>/dev/null | grep -v dummy | head -n 1)"
+	[ -n "$_UDC" ] && printf '%s' "$_UDC" > "$_G/UDC" 2>/dev/null || true
+	sleep 1
+	/bin/busybox ifconfig rndis0 10.15.19.82 netmask 255.255.255.0 up 2>/dev/null || \
+		/bin/busybox ifconfig usb0 10.15.19.82 netmask 255.255.255.0 up 2>/dev/null || true
+fi
+exec run-init -c /dev/tty0 ${drop_caps} ${rootmnt} ${init} "$@" <${rootmnt}/dev/tty0 >${rootmnt}/dev/tty0 2>&1'''
 assert old_exec in src, "missing exec run-init"
 src = src.replace(old_exec, new_exec, 1)
 with open(path, "w") as f:
