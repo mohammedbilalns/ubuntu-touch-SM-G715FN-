@@ -202,4 +202,13 @@ WantedBy=multi-user.target
 UNIT
 		ln -sf ../xcover-dl-daemon.service "$SD/multi-user.target.wants/xcover-dl-daemon.service"
 	fi
+	if [ -f /opt/xcover-overlay/99-xcover-wifi.conf ]; then
+		mkdir -p "$ROOT_HOME/nm-conf.d" "$SD/NetworkManager.service.d"
+		cp -f /opt/xcover-overlay/99-xcover-wifi.conf "$ROOT_HOME/nm-conf.d/99-xcover-wifi.conf"
+		chmod 644 "$ROOT_HOME/nm-conf.d/99-xcover-wifi.conf"
+		cat > "$SD/NetworkManager.service.d/10-xcover-wifi.conf" <<'UNIT'
+[Service]
+ExecStartPre=-/bin/sh -c '[ -f /root/nm-conf.d/99-xcover-wifi.conf ] && ! mountpoint -q /etc/NetworkManager/conf.d && { cp -rn /etc/NetworkManager/conf.d/. /root/nm-conf.d/ 2>/dev/null || true; mount -o bind /root/nm-conf.d /etc/NetworkManager/conf.d; }; true'
+UNIT
+	fi
 fi

@@ -39,6 +39,7 @@ cp -f halium/overlay/system/etc/systemd/system/mount-android-partitions.service.
       halium/overlay/system/etc/systemd/system/xcover-power-key.service \
       halium/overlay/system/usr/local/sbin/xcover-dl-daemon.py \
       halium/overlay/system/etc/systemd/system/xcover-dl-daemon.service \
+      halium/overlay/system/etc/NetworkManager/conf.d/99-xcover-wifi.conf \
       "$work/initrd/opt/xcover-overlay/"
 
 # Include locally extracted ABOX/audio DSP firmware in initrd:/vendor/firmware/ so samsung-abox
