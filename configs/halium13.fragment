@@ -50,7 +50,12 @@ CONFIG_SECURITY_YAMA=y
 CONFIG_SECURITY_SELINUX_BOOTPARAM=y
 CONFIG_SECURITY_APPARMOR=y
 CONFIG_SECURITY_APPARMOR_HASH=y
-CONFIG_DEFAULT_SECURITY_SELINUX=y
+# sboot strips --cmdline, so select AppArmor directly via DEFAULT_SECURITY + CONFIG_LSM.
+# Leaving SELinux as the active LSM labels Ubuntu processes "kernel", crashing media-hub-server
+# (and breaking camera via dead BpDecodingService / NULL mConsumer in libgui.so).
+# CONFIG_DEFAULT_SECURITY_SELINUX is not set
+CONFIG_DEFAULT_SECURITY_APPARMOR=y
+CONFIG_LSM="lockdown,yama,loadpin,safesetid,integrity,apparmor,bpf"
 CONFIG_NETFILTER_XT_MATCH_MULTIPORT=y
 CONFIG_NETFILTER_XT_MATCH_CONNMARK=y
 CONFIG_NETFILTER_XT_MATCH_RECENT=y
