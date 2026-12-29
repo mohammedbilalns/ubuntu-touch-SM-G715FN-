@@ -129,4 +129,22 @@ UNIT
 		cp -f /opt/xcover-overlay/70-xcoverpro.rules "$R/userdata/system-data/etc/udev/rules.d/70-xcoverpro.rules"
 		chmod 644 "$R/userdata/system-data/etc/udev/rules.d/70-xcoverpro.rules"
 	fi
+	if [ -f /opt/xcover-overlay/halium.yaml ]; then
+		cp -f /opt/xcover-overlay/halium.yaml "$ROOT_HOME/halium.yaml"
+		chmod 644 "$ROOT_HOME/halium.yaml"
+		# Bind-mount into /etc/deviceinfo/devices/halium.yaml so Lomiri and ofonod-wrapper see it.
+		if [ -f "$R/etc/deviceinfo/devices/halium.yaml" ]; then
+			mount -o bind "$ROOT_HOME/halium.yaml" "$R/etc/deviceinfo/devices/halium.yaml" 2>/dev/null || true
+		fi
+	fi
+	if [ -f /opt/xcover-overlay/binder.conf ]; then
+		mkdir -p "$ROOT_HOME/ofono" "$SD/ofono.service.d"
+		cp -f /opt/xcover-overlay/binder.conf "$ROOT_HOME/ofono/binder.conf"
+		chmod 644 "$ROOT_HOME/ofono/binder.conf"
+		cat > "$SD/ofono.service.d/10-xcover-binder.conf" <<'UNIT'
+[Service]
+ExecStartPre=-/bin/sh -c '[ -f /root/halium.yaml ] && [ -f /etc/deviceinfo/devices/halium.yaml ] && (mountpoint -q /etc/deviceinfo/devices/halium.yaml || mount -o bind /root/halium.yaml /etc/deviceinfo/devices/halium.yaml); true'
+ExecStartPre=-/bin/sh -c '[ -f /root/ofono/binder.conf ] && ! mountpoint -q /etc/ofono && { cp -rn /etc/ofono/. /root/ofono/ 2>/dev/null || true; mount -o bind /root/ofono /etc/ofono; }; true'
+UNIT
+	fi
 fi

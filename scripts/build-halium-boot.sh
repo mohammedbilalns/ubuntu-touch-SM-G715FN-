@@ -32,6 +32,8 @@ mkdir -p "$work/initrd/opt/xcover-overlay"
 cp -f halium/overlay/system/etc/systemd/system/mount-android-partitions.service.d/10-xcover-mounts.conf \
       halium/overlay/system/usr/local/sbin/xcover-usb-setup.sh \
       halium/overlay/system/usr/lib/udev/rules.d/70-xcoverpro.rules \
+      halium/overlay/system/etc/deviceinfo/devices/halium.yaml \
+      halium/overlay/system/etc/ofono/binder.conf \
       "$work/initrd/opt/xcover-overlay/"
 
 # Include locally extracted ABOX/audio DSP firmware in initrd:/vendor/firmware/ so samsung-abox

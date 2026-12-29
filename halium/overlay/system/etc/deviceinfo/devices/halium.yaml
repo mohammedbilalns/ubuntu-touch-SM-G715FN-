@@ -1,0 +1,19 @@
+# SM-G715FN (xcoverpro) libdeviceinfo config for Ubuntu Touch 24.04-1.x (Lomiri).
+# Adjusts top panel height and cutout avoidance rectangles for the 1080x2340
+# panel (top-left punch-hole camera + rounded top corners) and selects
+# ofono-binder-plugin for Android 13 IRadio@1.4/slot1,slot2.
+halium:
+  Name: xcoverpro
+  PrettyName: Samsung Galaxy XCover Pro
+  DeviceType: phone
+  GridUnit: 21
+  WebkitDpr: 2.2
+  PrimaryOrientation: Portrait
+  CollapsedPanelHeight: 84
+  DisplayCutoutsCollapsed:
+    - 0 0 112 84
+    - 1020 0 60 84
+  DisplayCutoutsExpanded:
+    - 0 0 120 112
+    - 1016 0 64 112
+  OfonoPlugin: binder
