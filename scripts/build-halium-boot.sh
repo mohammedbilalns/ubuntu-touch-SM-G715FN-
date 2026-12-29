@@ -191,7 +191,7 @@ if [ -d /config/usb_gadget ]; then
 	printf '%s' "2" > "$_G/functions/rndis.usb0/qmult" 2>/dev/null || true
 	[ -e "$_G/configs/c.1/acm.usb0" ] || ln -s "$_G/functions/acm.usb0" "$_G/configs/c.1/acm.usb0" 2>/dev/null || true
 	[ -e "$_G/configs/c.1/rndis.usb0" ] || ln -s "$_G/functions/rndis.usb0" "$_G/configs/c.1/rndis.usb0" 2>/dev/null || true
-	_UDC="$(ls /sys/class/udc 2>/dev/null | grep -v dummy | head -n 1)"
+	_UDC="$(ls "${rootmnt}/sys/class/udc" /sys/class/udc 2>/dev/null | grep -v dummy | head -n 1)"
 	[ -n "$_UDC" ] && printf '%s' "$_UDC" > "$_G/UDC" 2>/dev/null || true
 	sleep 1
 	/bin/busybox ifconfig rndis0 10.15.19.82 netmask 255.255.255.0 up 2>/dev/null || \
