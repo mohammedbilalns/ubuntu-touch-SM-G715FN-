@@ -39,6 +39,7 @@ cp -f halium/overlay/system/etc/systemd/system/mount-android-partitions.service.
       halium/overlay/system/etc/systemd/system/xcover-power-key.service \
       halium/overlay/system/usr/local/sbin/xcover-dl-daemon.py \
       halium/overlay/system/etc/systemd/system/xcover-dl-daemon.service \
+      halium/overlay/system/etc/systemd/system/xcover-gnss-ready.service \
       halium/overlay/system/etc/NetworkManager/conf.d/99-xcover-wifi.conf \
       halium/overlay/system/opt/halium-overlay/system/etc/init/init.disabled.rc \
       "$work/initrd/opt/xcover-overlay/"

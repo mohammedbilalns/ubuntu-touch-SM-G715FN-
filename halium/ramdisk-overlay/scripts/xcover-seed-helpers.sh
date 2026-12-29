@@ -202,6 +202,11 @@ WantedBy=multi-user.target
 UNIT
 		ln -sf ../xcover-dl-daemon.service "$SD/multi-user.target.wants/xcover-dl-daemon.service"
 	fi
+	if [ -f /opt/xcover-overlay/xcover-gnss-ready.service ]; then
+		cp -f /opt/xcover-overlay/xcover-gnss-ready.service "$SD/xcover-gnss-ready.service"
+		chmod 644 "$SD/xcover-gnss-ready.service"
+		ln -sf ../xcover-gnss-ready.service "$SD/multi-user.target.wants/xcover-gnss-ready.service"
+	fi
 	if [ -f /opt/xcover-overlay/99-xcover-wifi.conf ]; then
 		mkdir -p "$SD/NetworkManager.service.d"
 		# The old BOOT seeds 10-xcover-wifi.conf and /root/nm-conf.d on

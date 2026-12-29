@@ -1,0 +1,26 @@
+[Unit]
+Description=Signal the end of Android boot animation to Samsung GPS
+ConditionKernelCommandLine=androidboot.em.model=SM-G715FN
+After=lxc-android-config.service
+
+[Service]
+# Samsung gpsd waits for service.bootanim.exit before opening /dev/gnss_ipc.
+# Halium runs no Android UI. Wait for both properties without delaying Lomiri.
+Type=exec
+RemainAfterExit=yes
+ExecStart=:/bin/sh -ec '\
+    for attempt in $(seq 1 90); do \
+        if [ "$(getprop sys.boot_completed)" = 1 ] && [ "$(getprop init.svc.bootanim)" = stopped ]; then \
+            if [ "$(getprop service.bootanim.exit)" != 1 ]; then \
+                setprop service.bootanim.exit 1; \
+            fi; \
+            test "$(getprop service.bootanim.exit)" = 1; \
+            exit 0; \
+        fi; \
+        sleep 1; \
+    done; \
+    echo "Android boot completion not confirmed, leaving GPS startup unchanged" >&2; \
+    exit 1'
+
+[Install]
+WantedBy=multi-user.target
