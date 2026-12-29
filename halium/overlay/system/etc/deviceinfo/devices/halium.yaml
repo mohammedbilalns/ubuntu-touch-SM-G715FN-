@@ -2,7 +2,7 @@
 # Adjusts top panel height and cutout avoidance rectangles for the 1080x2340
 # panel (top-left punch-hole camera + rounded top corners) and selects
 # ofono-binder-plugin for Android 13 IRadio@1.4/slot1,slot2.
-halium:
+xcoverpro:
   Name: xcoverpro
   PrettyName: Samsung Galaxy XCover Pro
   DeviceType: phone
