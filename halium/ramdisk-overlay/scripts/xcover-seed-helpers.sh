@@ -203,12 +203,20 @@ UNIT
 		ln -sf ../xcover-dl-daemon.service "$SD/multi-user.target.wants/xcover-dl-daemon.service"
 	fi
 	if [ -f /opt/xcover-overlay/99-xcover-wifi.conf ]; then
-		mkdir -p "$ROOT_HOME/nm-conf.d" "$SD/NetworkManager.service.d"
-		cp -f /opt/xcover-overlay/99-xcover-wifi.conf "$ROOT_HOME/nm-conf.d/99-xcover-wifi.conf"
-		chmod 644 "$ROOT_HOME/nm-conf.d/99-xcover-wifi.conf"
-		cat > "$SD/NetworkManager.service.d/10-xcover-wifi.conf" <<'UNIT'
+		mkdir -p "$SD/NetworkManager.service.d"
+		# The old BOOT seeds 10-xcover-wifi.conf and /root/nm-conf.d on
+		# every boot. Keep the live repair separate until BOOT is upgraded.
+		rm -f "$SD/NetworkManager.service.d/10-xcover-wifi.conf"
+		cp -f /opt/xcover-overlay/99-xcover-wifi.conf "$ROOT_HOME/99-xcover-wifi.conf"
+		chmod 644 "$ROOT_HOME/99-xcover-wifi.conf"
+		# NetworkManager lacks CAP_SYS_ADMIN and sees /root read-only.
+		# Install its per-boot config into writable /run before the daemon starts.
+		cat > "$SD/NetworkManager.service.d/20-xcover-wifi.conf" <<'UNIT'
 [Service]
-ExecStartPre=-/bin/sh -c '[ -f /root/nm-conf.d/99-xcover-wifi.conf ] && ! mountpoint -q /etc/NetworkManager/conf.d && { cp -rn /etc/NetworkManager/conf.d/. /root/nm-conf.d/ 2>/dev/null || true; mount -o bind /root/nm-conf.d /etc/NetworkManager/conf.d; }; true'
+ExecStartPre=/usr/bin/install -D -m 0644 /root/99-xcover-wifi.conf /run/NetworkManager/conf.d/99-xcover-wifi.conf
+# The running indicator loses its AP list when NM replaces its D-Bus objects.
+# Refresh only an existing session. Never start Lomiri or block NM on the UI.
+ExecStartPost=-/bin/sh -c 'if [ -S /run/user/32011/bus ]; then /usr/bin/systemctl --user --machine=phablet@.host --no-block try-restart lomiri-indicator-network.service; fi'
 UNIT
 	fi
 	if [ -f /opt/xcover-overlay/init.disabled.rc ]; then
