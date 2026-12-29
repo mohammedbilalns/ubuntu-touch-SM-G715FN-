@@ -26,5 +26,16 @@ service console /system/bin/sh_HYBRIS_DISABLED
     disabled
     override
 
+# Stock Samsung /vendor/bin/vndservicemanager aborts in android::Access::Access()
+# when AppArmor is the active LSM (no SELinux). Use Halium 13's patched
+# /system/bin/servicemanager on /dev/vndbinder instead.
+service vndservicemanager /system/bin/servicemanager /dev/vndbinder
+    class core
+    user system
+    group system readproc
+    writepid /dev/cpuset/system-background/tasks
+    shutdown critical
+    override
+
 # NOTE: vendor.audio-hal is intentionally left enabled to pair with audio.hidl_compat.default.so
 # (same approach verified on Exynos 9611 samsung-exynos9611-ubports).

@@ -211,4 +211,8 @@ UNIT
 ExecStartPre=-/bin/sh -c '[ -f /root/nm-conf.d/99-xcover-wifi.conf ] && ! mountpoint -q /etc/NetworkManager/conf.d && { cp -rn /etc/NetworkManager/conf.d/. /root/nm-conf.d/ 2>/dev/null || true; mount -o bind /root/nm-conf.d /etc/NetworkManager/conf.d; }; true'
 UNIT
 	fi
+	if [ -f /opt/xcover-overlay/init.disabled.rc ]; then
+		cp -f /opt/xcover-overlay/init.disabled.rc "$ROOT_HOME/init.disabled.rc"
+		chmod 644 "$ROOT_HOME/init.disabled.rc"
+	fi
 fi

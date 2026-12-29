@@ -1,0 +1,76 @@
+--- a/security/apparmor/lsm.c
++++ b/security/apparmor/lsm.c
+@@ -24,6 +24,7 @@
+ #include <linux/audit.h>
+ #include <linux/user_namespace.h>
+ #include <linux/kmemleak.h>
++#include <linux/uaccess.h>
+ #include <net/sock.h>
+ 
+ #include "include/apparmor.h"
+@@ -598,6 +599,57 @@
+ 	return error;
+ }
+ 
++/* Minimal SO_PEERSEC hook for AF_UNIX stream sockets so dbus-daemon populates
++ * GetConnectionCredentials/LinuxSecurityLabel for media-hub-server & trust-stored.
++ */
++static int apparmor_socket_getpeersec_stream(struct socket *sock,
++					     char __user *optval,
++					     int __user *optlen,
++					     unsigned int len)
++{
++	struct aa_label *label = NULL;
++	struct task_struct *peer_task = NULL;
++	const struct cred *cred;
++	char *name = NULL;
++	int slen, err = 0;
++
++	if (!sock || !sock->sk || sock->sk->sk_family != AF_UNIX)
++		return -ENOPROTOOPT;
++
++	spin_lock(&sock->sk->sk_peer_lock);
++	if (sock->sk->sk_peer_pid)
++		peer_task = get_pid_task(sock->sk->sk_peer_pid, PIDTYPE_PID);
++	spin_unlock(&sock->sk->sk_peer_lock);
++
++	if (!peer_task)
++		return -ENOPROTOOPT;
++
++	cred = get_task_cred(peer_task);
++	put_task_struct(peer_task);
++	if (!cred)
++		return -ENOPROTOOPT;
++
++	label = aa_get_newest_label(cred_label(cred));
++	put_cred(cred);
++	if (!label)
++		return -ENOPROTOOPT;
++
++	slen = aa_getprocattr(label, &name);
++	aa_put_label(label);
++	if (slen < 0)
++		return slen;
++
++	if (slen > len)
++		err = -ERANGE;
++	else if (copy_to_user(optval, name, slen))
++		err = -EFAULT;
++	if (put_user(slen, optlen))
++		err = -EFAULT;
++
++	kfree(name);
++	return err;
++}
++
+ static int apparmor_setprocattr(const char *name, void *value,
+ 				size_t size)
+ {
+@@ -786,6 +832,7 @@
+ 	LSM_HOOK_INIT(file_lock, apparmor_file_lock),
+ 
+ 	LSM_HOOK_INIT(getprocattr, apparmor_getprocattr),
++	LSM_HOOK_INIT(socket_getpeersec_stream, apparmor_socket_getpeersec_stream),
+ 	LSM_HOOK_INIT(setprocattr, apparmor_setprocattr),
+ 
+ 	LSM_HOOK_INIT(cred_alloc_blank, apparmor_cred_alloc_blank),
