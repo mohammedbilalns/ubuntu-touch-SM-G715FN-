@@ -1,0 +1,12 @@
+[Unit]
+Description=SM-G715FN pure-RAM Download Mode Unix socket daemon
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /root/xcover-dl-daemon.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

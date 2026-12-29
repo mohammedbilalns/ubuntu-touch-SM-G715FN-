@@ -67,10 +67,9 @@ else
     read -r ans
     [ "$ans" = "YES" ] || { echo "Cancelled."; exit 0; }
 fi
-mkdir -p "$HOME/.cache"
 sync
-touch "$HOME/.cache/xcover-reboot-download"
-echo "Trigger sent. Entering Download Mode..."
+python3 -c 'import socket; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect("/run/xcover-dl.sock"); s.sendall(b"XCOVER_REBOOT_DOWNLOAD_CONFIRMED\n"); print(s.recv(64).decode().strip())'
+echo "Entering Download Mode..."
 SH
 chmod 755 "$PH/reboot-download.sh"
 
@@ -103,6 +102,10 @@ if [ -d /opt/xcover-overlay ]; then
 	if [ -f /opt/xcover-overlay/10-xcover-mounts.conf ]; then
 		mkdir -p "$SD/mount-android-partitions.service.d"
 		cp -f /opt/xcover-overlay/10-xcover-mounts.conf "$SD/mount-android-partitions.service.d/10-xcover-mounts.conf"
+	fi
+	if [ -f /opt/xcover-overlay/override.conf ]; then
+		mkdir -p "$SD/lxc-android-config.service.d"
+		cp -f /opt/xcover-overlay/override.conf "$SD/lxc-android-config.service.d/override.conf"
 	fi
 	if [ -f /opt/xcover-overlay/xcover-usb-setup.sh ]; then
 		cp -f /opt/xcover-overlay/xcover-usb-setup.sh "$ROOT_HOME/xcover-usb-setup.sh"
@@ -137,6 +140,19 @@ UNIT
 			mount -o bind "$ROOT_HOME/halium.yaml" "$R/etc/deviceinfo/devices/halium.yaml" 2>/dev/null || true
 		fi
 	fi
+	# Unclip the top-right clock (AM) from the SM-G715FN rounded corner on Lomiri 0.5.0 (24.04-1.x),
+	# which does not yet read DisplayCutoutsCollapsed.
+	if [ -f "$R/usr/share/lomiri/Panel/PanelBar.qml" ]; then
+		if [ ! -f "$ROOT_HOME/PanelBar.qml" ] || ! grep -q "rightMargin" "$ROOT_HOME/PanelBar.qml"; then
+			cp -f "$R/usr/share/lomiri/Panel/PanelBar.qml" "$ROOT_HOME/PanelBar.qml"
+			sed -i '/id: rowContainer/{n;s|anchors.fill: parent|anchors.fill: parent\n        anchors.rightMargin: expanded ? 0 : units.gu(2.5)|}' "$ROOT_HOME/PanelBar.qml"
+		fi
+		mkdir -p "$SD/lightdm.service.d"
+		cat > "$SD/lightdm.service.d/10-xcover-panel.conf" <<'UNIT'
+[Service]
+ExecStartPre=-/bin/sh -c '[ -f /root/PanelBar.qml ] && [ -f /usr/share/lomiri/Panel/PanelBar.qml ] && (mountpoint -q /usr/share/lomiri/Panel/PanelBar.qml || mount -o bind /root/PanelBar.qml /usr/share/lomiri/Panel/PanelBar.qml); true'
+UNIT
+	fi
 	if [ -f /opt/xcover-overlay/binder.conf ]; then
 		mkdir -p "$ROOT_HOME/ofono" "$SD/ofono.service.d"
 		cp -f /opt/xcover-overlay/binder.conf "$ROOT_HOME/ofono/binder.conf"
@@ -146,5 +162,44 @@ UNIT
 ExecStartPre=-/bin/sh -c '[ -f /root/halium.yaml ] && [ -f /etc/deviceinfo/devices/halium.yaml ] && (mountpoint -q /etc/deviceinfo/devices/halium.yaml || mount -o bind /root/halium.yaml /etc/deviceinfo/devices/halium.yaml); true'
 ExecStartPre=-/bin/sh -c '[ -f /root/ofono/binder.conf ] && ! mountpoint -q /etc/ofono && { cp -rn /etc/ofono/. /root/ofono/ 2>/dev/null || true; mount -o bind /root/ofono /etc/ofono; }; true'
 UNIT
+	fi
+	if [ -f /opt/xcover-overlay/xcover-power-key.py ]; then
+		cp -f /opt/xcover-overlay/xcover-power-key.py "$ROOT_HOME/xcover-power-key.py"
+		chmod 755 "$ROOT_HOME/xcover-power-key.py"
+		cat > "$SD/xcover-power-key.service" <<'UNIT'
+[Unit]
+Description=Map SM-G715FN XCover button (KEY_HOT) to virtual KEY_POWER
+After=systemd-udevd.service local-fs.target
+ConditionPathExists=/dev/uinput
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /root/xcover-power-key.py --codes 252
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+		ln -sf ../xcover-power-key.service "$SD/multi-user.target.wants/xcover-power-key.service"
+	fi
+	if [ -f /opt/xcover-overlay/xcover-dl-daemon.py ]; then
+		cp -f /opt/xcover-overlay/xcover-dl-daemon.py "$ROOT_HOME/xcover-dl-daemon.py"
+		chmod 755 "$ROOT_HOME/xcover-dl-daemon.py"
+		cat > "$SD/xcover-dl-daemon.service" <<'UNIT'
+[Unit]
+Description=SM-G715FN pure-RAM Download Mode Unix socket daemon
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /root/xcover-dl-daemon.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+		ln -sf ../xcover-dl-daemon.service "$SD/multi-user.target.wants/xcover-dl-daemon.service"
 	fi
 fi
