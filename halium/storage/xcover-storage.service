@@ -1,0 +1,14 @@
+[Unit]
+Description=Use provisioned XCover storage for home and Click apps
+DefaultDependencies=no
+After=userdata.mount
+Before=home.mount opt-click.ubuntu.com.mount local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /userdata/system-data/root/xcover-storage.py --activate
+RemainAfterExit=yes
+TimeoutStartSec=45s
+
+[Install]
+WantedBy=local-fs.target

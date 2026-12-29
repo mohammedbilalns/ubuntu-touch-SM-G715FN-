@@ -2,6 +2,51 @@
 
 **Owner direction (2026-12-29):** Build **real Ubuntu Touch (Lomiri)** via **Halium 13** matched to our verified stock Android 13 firmware (`G715FNXXSDFXA1`, API 33), preserving all power-button, backup, USB verification, and rollback safety rules in [AGENTS.md](AGENTS.md).
 
+## Internal storage on the provisioned SM-G715FN (2026-12-29)
+
+The owner authorized erasing the old Android `USERDATA` once, without a personal
+Android data backup. The 17 verified stock firmware files support a factory
+restore only. This authorization is spent. **Do not format or flash `sda32`. It
+now holds Ubuntu Touch user files and installed apps.** The new ext4 volume is
+unencrypted. No repartitioning or BOOT or SUPER image transfer was needed.
+
+| Live path | Backing storage | Purpose |
+| --- | --- | --- |
+| `/` | `ubuntu` in SUPER, read-only | Ubuntu Touch system image |
+| `/userdata` | `xcover_data` in SUPER, 1900 MiB | System settings, Android container data, SSH, recovery helpers and the original home and app copies |
+| `/userdata/xcover-storage` | `sda32`, 55,998,152,704 bytes, ext4 | Shared volume for the following two paths |
+| `/home` | `sda32` → `user-data` | User files, downloads, media and app data |
+| `/opt/click.ubuntu.com` | `sda32` → `system-data/opt/click.ubuntu.com` | Click packages |
+
+The [storage service](halium/storage/xcover-storage.service) is enabled on this
+handset through the writable `/etc/systemd/system` tree. It is intentionally
+outside the generic image overlay. The [mount helper](halium/storage/xcover-storage.py)
+and a locally pinned filesystem UUID live under `/userdata/system-data/root`.
+Before Halium's generated home and Click mounts run, the helper checks the
+model, firmware, UFS path, partition layout, filesystem type, label, UUID and
+completion marker. It binds the two verified directories over the original
+sources. It also supplies a RAM-only Settings override so capacity and free
+space use the same filesystem. The service contains no provisioning step.
+
+If the volume fails validation, the original paths remain available. Those
+copies are a snapshot from the migration and do not receive new changes.
+If older files reappear, stop editing and check the active mounts before
+reconciling the copies. Replacing SUPER would remove the service, its local
+UUID pin and the fallback copies. Preserve both volumes before any restore.
+
+Data was copied with the desktop stopped and verified by checksum and metadata
+comparison. After restarting Lomiri, both paths reported the same **50.65 GiB
+free**. Writes and reads passed as `phablet` and `clickpkg`. Service activation
+and ordering were checked live. A full phone restart remains untested.
+
+Run `python3 scripts/test-halium-storage.py` on a Linux host with unprivileged
+user and mount namespaces enabled. To check the phone without changing it,
+run the following over the verified USB connection.
+
+```sh
+ssh root@10.15.19.82 'systemctl is-active xcover-storage && df -h /home/phablet /opt/click.ubuntu.com /userdata'
+```
+
 ## Why Halium 13 (over Halium 12)
 - Verified local stock firmware (`private/stock/flash-staging/super.sparse.img`, `6.32 GB`) is **Android 13 (API 33)**.
 - UBports CI provides ready-made official artifacts:
