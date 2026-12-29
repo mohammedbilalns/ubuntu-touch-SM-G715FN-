@@ -137,6 +137,26 @@ with open(path, "w") as f:
     f.write(src)
 print("Patched scripts/halium cleanly")
 PY
+# SM-G715FN: Samsung sboot passes console=ram, so /dev/console returns ENODEV.
+# Point run-init at /dev/tty0 (backed by dummy_con) so switch_root into systemd succeeds.
+python3 - "$work/initrd/init" <<'PY'
+import sys
+path = sys.argv[1]
+with open(path, "r") as f:
+    src = f.read()
+old_val = 'run-init -n "${rootmnt}" "${1}"'
+new_val = 'run-init -n -c /dev/tty0 "${rootmnt}" "${1}"'
+assert old_val in src, "missing validate_init run-init"
+src = src.replace(old_val, new_val, 1)
+old_exec = 'exec run-init ${drop_caps} ${rootmnt} ${init} "$@" <${rootmnt}/dev/console >${rootmnt}/dev/console 2>&1'
+new_exec = 'exec run-init -c /dev/tty0 ${drop_caps} ${rootmnt} ${init} "$@" <${rootmnt}/dev/tty0 >${rootmnt}/dev/tty0 2>&1'
+assert old_exec in src, "missing exec run-init"
+src = src.replace(old_exec, new_exec, 1)
+with open(path, "w") as f:
+    f.write(src)
+print("Patched /init run-init console -> /dev/tty0")
+PY
+sh -n "$work/initrd/init"
 sh -n "$work/initrd/scripts/halium"
 sh -n "$work/initrd/scripts/functions"
 sh -n "$work/initrd/scripts/panic/telnet"
