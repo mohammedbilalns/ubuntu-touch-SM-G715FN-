@@ -25,7 +25,7 @@ cp -a halium/ramdisk-overlay/. "$work/initrd/"
 mkdir -p "$work/initrd/usr/sbin"
 aarch64-linux-gnu-gcc -Os -Wall -Wextra -Werror -static -s -DUSB_DIAG_MAIN \
     linux/usb-diag.c -o "$work/initrd/usr/sbin/usb-diag"
-chmod 755 "$work/initrd/scripts/panic/telnet" "$work/initrd/usr/sbin/usb-diag"
+chmod 755 "$work/initrd/scripts/panic/telnet" "$work/initrd/usr/sbin/usb-diag" "$work/initrd/scripts/xcover-seed-helpers.sh"
 
 # Ensure initrd scripts never force-reboot on failure (broken power button).
 for s in "$work/initrd/scripts/halium" "$work/initrd/scripts/functions"; do
@@ -148,6 +148,10 @@ new_after_bm = """\t\tprocess_bind_mounts
 \t\t\ttell_kmsg "SM-G715FN: seeding /userdata/system-data/var/lib/extrausers"
 \t\t\tmkdir -p "${rootmnt}/userdata/system-data/var/lib"
 \t\t\tcp -aR "${rootmnt}/var/lib/extrausers" "${rootmnt}/userdata/system-data/var/lib/extrausers"
+\t\tfi
+\t\t# Seed button-free Reboot-to-Download Mode app, script, and systemd path watcher.
+\t\tif [ -x /scripts/xcover-seed-helpers.sh ]; then
+\t\t\t/scripts/xcover-seed-helpers.sh "${rootmnt}" || tell_kmsg "SM-G715FN: xcover-seed-helpers failed"
 \t\tfi
 """
 assert old_after_bm in src, "missing old_after_bm"
