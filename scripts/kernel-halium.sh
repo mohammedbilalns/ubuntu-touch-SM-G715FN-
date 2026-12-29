@@ -11,7 +11,8 @@ src="$PWD/out/kernel"
 obj="$PWD/out/halium-obj"
 mkdir -p "$obj"
 for patch in "$PWD"/out/downloads/000[12]-*.patch "$PWD/patches/watchdog-disabled.patch" \
-             "$PWD/patches/touch-preserve-firmware.patch" "$PWD/patches/usb-uether-qlen.patch"; do
+             "$PWD/patches/touch-preserve-firmware.patch" "$PWD/patches/usb-uether-qlen.patch" \
+             "$PWD/patches/bt-hci-sock-restore.patch"; do
     if git -C "$src" apply --check -R "$patch" 2>/dev/null; then continue; fi
     if patch -R --dry-run -p1 -d "$src" < "$patch" >/dev/null 2>&1; then continue; fi
     patch -p1 -d "$src" < "$patch"
