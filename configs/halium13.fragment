@@ -4,7 +4,8 @@
 # Required Halium / LXC / systemd options
 CONFIG_VT=y
 CONFIG_VT_CONSOLE=y
-CONFIG_FRAMEBUFFER_CONSOLE=y
+# Exynos 4.14 dpu20 decon_fb_ops lacks .fb_copyarea/.fb_imageblit; fbcon NULL-derefs in register_framebuffer().
+# CONFIG_FRAMEBUFFER_CONSOLE is not set
 CONFIG_SYSVIPC=y
 CONFIG_IPC_NS=y
 CONFIG_USER_NS=y
