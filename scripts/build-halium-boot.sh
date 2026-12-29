@@ -27,6 +27,20 @@ aarch64-linux-gnu-gcc -Os -Wall -Wextra -Werror -static -s -DUSB_DIAG_MAIN \
     linux/usb-diag.c -o "$work/initrd/usr/sbin/usb-diag"
 chmod 755 "$work/initrd/scripts/panic/telnet" "$work/initrd/usr/sbin/usb-diag" "$work/initrd/scripts/xcover-seed-helpers.sh"
 
+# Bundle updated SM-G715FN overlay fixes so xcover-seed-helpers.sh syncs them into xcover_data.
+mkdir -p "$work/initrd/opt/xcover-overlay"
+cp -f halium/overlay/system/etc/systemd/system/mount-android-partitions.service.d/10-xcover-mounts.conf \
+      halium/overlay/system/usr/local/sbin/xcover-usb-setup.sh \
+      halium/overlay/system/usr/lib/udev/rules.d/70-xcoverpro.rules \
+      "$work/initrd/opt/xcover-overlay/"
+
+# Include locally extracted ABOX/audio DSP firmware in initrd:/vendor/firmware/ so samsung-abox
+# loads calliope_*.bin at t=1.8s before /android/vendor is mounted (kept gitignored in private/).
+if [[ -d private/halium/firmware ]]; then
+    mkdir -p "$work/initrd/vendor/firmware"
+    cp -f private/halium/firmware/*.bin "$work/initrd/vendor/firmware/"
+fi
+
 # Ensure initrd scripts never force-reboot on failure (broken power button).
 for s in "$work/initrd/scripts/halium" "$work/initrd/scripts/functions"; do
     if [[ -f "$s" ]]; then

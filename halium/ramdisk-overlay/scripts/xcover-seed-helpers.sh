@@ -71,3 +71,36 @@ rm -f /run/xcover-r && mkfifo /run/xcover-r
 exec /usr/sbin/usb-diag /run/xcover-r
 SH
 chmod 755 "$ROOT_HOME/reboot-download.sh"
+
+# Sync updated SM-G715FN overlay fixes into persistent xcover_data (no SUPER re-flash needed).
+if [ -d /opt/xcover-overlay ]; then
+	if [ -f /opt/xcover-overlay/10-xcover-mounts.conf ]; then
+		mkdir -p "$SD/mount-android-partitions.service.d"
+		cp -f /opt/xcover-overlay/10-xcover-mounts.conf "$SD/mount-android-partitions.service.d/10-xcover-mounts.conf"
+	fi
+	if [ -f /opt/xcover-overlay/xcover-usb-setup.sh ]; then
+		cp -f /opt/xcover-overlay/xcover-usb-setup.sh "$ROOT_HOME/xcover-usb-setup.sh"
+		chmod 755 "$ROOT_HOME/xcover-usb-setup.sh"
+		cat > "$SD/xcover-usb-diag.service" <<'UNIT'
+[Unit]
+Description=SM-G715FN USB ACM (usb-diag) + RNDIS (qmult=2) safety channel
+After=local-fs.target
+DefaultDependencies=yes
+
+[Service]
+Type=simple
+ExecStartPre=/root/xcover-usb-setup.sh
+ExecStart=/usr/sbin/usb-diag /dev/ttyGS0
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+	fi
+	if [ -f /opt/xcover-overlay/70-xcoverpro.rules ]; then
+		mkdir -p "$R/userdata/system-data/etc/udev/rules.d"
+		cp -f /opt/xcover-overlay/70-xcoverpro.rules "$R/userdata/system-data/etc/udev/rules.d/70-xcoverpro.rules"
+		chmod 644 "$R/userdata/system-data/etc/udev/rules.d/70-xcoverpro.rules"
+	fi
+fi
