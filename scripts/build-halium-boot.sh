@@ -85,7 +85,13 @@ old_data_block = """\tif [ -z "$path" ]; then
 
 \t# When LVM support is missing from the ramdisk, or halium_lvm_vg= is unset or names the"""
 
-new_data_block = """\tif [ -z "$path" ]; then
+new_data_block = """\t# SM-G715FN: sboot replaces mkbootimg --cmdline, so default to our super dynamic
+\t# partitions whenever present instead of falling back to physical sda32:userdata.
+\tif [ -e /dev/mapper/xcover_data ] && ! grep -q datapart= /proc/cmdline; then
+\t\tpath=/dev/mapper/xcover_data
+\tfi
+
+\tif [ -z "$path" ]; then
 \t\thalium_panic "Couldn't find data partition."
 \tfi
 
@@ -104,6 +110,18 @@ new_data_block = """\tif [ -z "$path" ]; then
 
 assert old_data_block in src, "missing old_data_block"
 src = src.replace(old_data_block, new_data_block, 1)
+
+old_syspart_anchor = "\tidentify_file_layout\n"
+new_syspart_anchor = """\tif [ -z "$_syspart" ] && [ -e /dev/mapper/ubuntu ]; then
+\t\t_syspart=/dev/mapper/ubuntu
+\t\t_syspart_options=rw
+\t\ttell_kmsg "SM-G715FN: defaulting systempart=$_syspart ($_syspart_options)"
+\tfi
+
+\tidentify_file_layout
+"""
+assert old_syspart_anchor in src, "missing old_syspart_anchor"
+src = src.replace(old_syspart_anchor, new_syspart_anchor, 1)
 
 old_after_mount = """\tmount -o discard,$OPTIONS $path /tmpmnt
 
